@@ -10,6 +10,6 @@ Guides for integrating **curentis/openfga-php** with OpenFGA.
 | [Customization](customization.md) | Extension interfaces for factories, runners, and transport |
 | [Error handling](error-handling.md) | Exception hierarchy, retries, and partial writes |
 | [Production](production.md) | Timeouts, token cache, retry budgets, and consistency |
-| [OpenFGA API sync automation](openfga-api-automation.md) | Maintainers: the weekly local sync task, its auto-merge scope gate, and its limits |
+| [OpenFGA API sync automation](openfga-api-automation.md) | Maintainers: the weekly local sync task, its scope gate, and its limits |
 
 Runnable scripts live under [examples/](../examples/). Start with [examples/quickstart.php](../examples/quickstart.php).

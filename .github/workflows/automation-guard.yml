@@ -5,8 +5,8 @@ name: Automation guard
 # the pull request is checked out or executed. Other pull requests pass without doing anything.
 #
 # NOT TAMPER-PROOF: GitHub takes this workflow file from the pull request's merge ref, so a pull request
-# can edit or disable the check. Treat it as a second opinion, not as a control. Unattended auto-merge
-# relies on the local gate until the repository owner chooses a server-side control.
+# can edit or disable the check. Treat it as a second opinion, not as a control. The sync never merges;
+# unattended merging would first need a server-side control.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, auto_merge_enabled]
