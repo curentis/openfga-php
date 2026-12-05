@@ -1,0 +1,268 @@
+name: Weekly Dependency Update
+
+# Updates composer.lock, prepares the next patch version when that is safe, verifies the
+# result, then opens a pull request set to auto-merge. Owner setup: docs/automation.md.
+
+on:
+  schedule:
+    - cron: "17 4 * * 1" # Mondays 04:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dependency-update
+  cancel-in-progress: false
+
+env:
+  COMPOSER_NO_INTERACTION: "1"
+  PHP_CS_FIXER_IGNORE_ENV: "1"
+  UPDATE_BRANCH: chore/auto-dependency-update
+
+jobs:
+  resolve:
+    name: resolve new lock file
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.update.outputs.changed }}
+      tag: ${{ steps.bump.outputs.tag }}
+      manifest_sha256: ${{ steps.package.outputs.manifest_sha256 }}
+    steps:
+      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+
+      # --no-install with scripts and plugins off: no package code runs in this job.
+      # The lock stays on Guzzle 7: static analysis relies on it, and ci.yml tests Guzzle 8.
+      - id: update
+        run: |
+          set -euo pipefail
+          composer update --no-install --no-scripts --no-plugins --no-progress \
+            --with 'guzzlehttp/guzzle:^7.9' 2>&1 | tee "$RUNNER_TEMP/update.log"
+          if git diff --quiet -- composer.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare the patch version, or leave it to a person
+        id: bump
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          set -uo pipefail
+          status=0
+          tag="$(php tools/release-automation.php prepare "$(date -u +%F)" 2>"$RUNNER_TEMP/release.txt")" || status=$?
+          cat "$RUNNER_TEMP/release.txt" >&2
+          if [[ "$status" -eq 3 ]]; then
+            echo "::warning::No version bump. $(head -n 1 "$RUNNER_TEMP/release.txt")"
+          elif [[ "$status" -ne 0 ]]; then
+            exit "$status"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Collect the files to verify
+        id: package
+        if: steps.update.outputs.changed == 'true'
+        env:
+          TAG: ${{ steps.bump.outputs.tag }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/update"
+          mkdir -p "$out/src"
+          files=(composer.lock)
+          if [[ -n "$TAG" ]]; then
+            files+=(src/Version.php CHANGELOG.md)
+          fi
+          for file in "${files[@]}"; do
+            cp "$file" "$out/$file"
+          done
+          cp "$RUNNER_TEMP/update.log" "$RUNNER_TEMP/release.txt" "$out/"
+          (cd "$out" && sha256sum "${files[@]}" update.log release.txt > SHA256SUMS)
+          echo "manifest_sha256=$(sha256sum "$out/SHA256SUMS" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - if: steps.update.outputs.changed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dependency-update
+          path: ${{ runner.temp }}/update
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    name: verify new lock file
+    needs: resolve
+    if: needs.resolve.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read # runs third-party code, so no write access and no secrets
+    steps:
+      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dependency-update
+          path: ${{ runner.temp }}/update
+
+      - name: Apply the proposed files
+        env:
+          EXPECTED: ${{ needs.resolve.outputs.manifest_sha256 }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          (
+            cd "$RUNNER_TEMP/update"
+            echo "$EXPECTED  SHA256SUMS" | sha256sum --check --strict
+            sha256sum --check --strict SHA256SUMS
+          )
+          cp "$RUNNER_TEMP/update/composer.lock" composer.lock
+          if [[ -n "$TAG" ]]; then
+            cp "$RUNNER_TEMP/update/src/Version.php" src/Version.php
+            cp "$RUNNER_TEMP/update/CHANGELOG.md" CHANGELOG.md
+          fi
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - run: composer install --prefer-dist --no-progress
+      # The same check release.yml runs on the tag, so a release cannot fail after the merge.
+      - name: Check the prepared release
+        if: needs.resolve.outputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: php tools/check-release.php
+      - run: composer check
+      # Informational here. The pull request's CI fails on advisories.
+      - run: composer audit --locked --abandoned=ignore || echo "::warning::composer audit reported problems"
+
+  open-pr:
+    name: open pull request
+    needs: [resolve, verify]
+    if: github.ref == 'refs/heads/main' && needs.resolve.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release-automation
+    permissions:
+      contents: read # writes use the GitHub App token below
+    steps:
+      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+
+      - name: Check setup
+        env:
+          CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$CLIENT_ID" || -z "$PRIVATE_KEY" ]]; then
+            echo "::error::GitHub App is not configured. See docs/automation.md."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dependency-update
+          path: ${{ runner.temp }}/update
+
+      - name: Apply the verified files
+        env:
+          EXPECTED: ${{ needs.resolve.outputs.manifest_sha256 }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          (
+            cd "$RUNNER_TEMP/update"
+            echo "$EXPECTED  SHA256SUMS" | sha256sum --check --strict
+            sha256sum --check --strict SHA256SUMS
+          )
+          cp "$RUNNER_TEMP/update/composer.lock" composer.lock
+          if [[ -n "$TAG" ]]; then
+            cp "$RUNNER_TEMP/update/src/Version.php" src/Version.php
+            cp "$RUNNER_TEMP/update/CHANGELOG.md" CHANGELOG.md
+          fi
+
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Push branch, open pull request, enable auto-merge
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # tag-release.yml only tags this bot's pull requests.
+          if [[ "${APP_SLUG}[bot]" != "curentis-release-bot[bot]" ]]; then
+            echo "::error::The configured App is not curentis-release-bot[bot]."
+            exit 1
+          fi
+          title="chore(deps): update composer dependencies"
+          files=(composer.lock)
+          if [[ -n "$TAG" ]]; then
+            title="${title} and prepare ${TAG}"
+            files+=(src/Version.php CHANGELOG.md)
+          fi
+          bot="${APP_SLUG}[bot]"
+          bot_id="$(gh api "/users/${bot}" --jq .id)"
+
+          git config user.name "$bot"
+          git config user.email "${bot_id}+${bot}@users.noreply.github.com"
+          git switch -C "$UPDATE_BRANCH"
+          git add -- "${files[@]}"
+          git commit -m "$title"
+          gh auth setup-git
+          # The branch belongs to this workflow and is rebuilt from main each run.
+          git push --force origin "HEAD:refs/heads/${UPDATE_BRANCH}"
+          head_sha="$(git rev-parse HEAD)"
+
+          {
+            echo "Automated weekly dependency update. The new lock file passed the full quality gate."
+            echo
+            if [[ -n "$TAG" ]]; then
+              echo "Merging this releases ${TAG}: the tag is created after the merge."
+            else
+              echo "No version bump, so merging this releases nothing. A person has to release:"
+              echo
+              echo '```'
+              head -n 5 "$RUNNER_TEMP/update/release.txt"
+              echo '```'
+            fi
+            echo
+            echo '```'
+            grep -E '^ +- (Upgrading|Downgrading|Locking|Removing) ' "$RUNNER_TEMP/update/update.log" | head -c 50000 || true
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+
+          number="$(gh pr list --head "$UPDATE_BRANCH" --base main --state open --json number --jq '.[0].number // empty')"
+          if [[ -z "$number" ]]; then
+            gh pr create --base main --head "$UPDATE_BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr edit "$number" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          gh pr merge "$UPDATE_BRANCH" --auto --squash --match-head-commit "$head_sha"
