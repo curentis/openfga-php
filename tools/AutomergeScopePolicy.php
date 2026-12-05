@@ -221,11 +221,12 @@ final class AutomergeScopePolicy
             if (($index === 0 && $token->is(\T_OPEN_TAG)) || $token->is([\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT])) {
                 continue;
             }
-            if ($token->is(['{', \T_CURLY_OPEN, \T_DOLLAR_OPEN_CURLY_BRACES])) {
+            // By id: is('}') would also match the text "}" inside an interpolated string.
+            if ($token->is([\ord('{'), \T_CURLY_OPEN, \T_DOLLAR_OPEN_CURLY_BRACES])) {
                 if ($depth++ === 0) {
                     $outline[] = '{';
                 }
-            } elseif ($token->is('}')) {
+            } elseif ($token->is(\ord('}'))) {
                 if (--$depth === 0) {
                     $outline[] = '}';
                 }

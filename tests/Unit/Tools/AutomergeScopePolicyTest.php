@@ -139,6 +139,7 @@ final class AutomergeScopePolicyTest extends TestCase
         yield 'imported skip exception' => [$head . "use PHPUnit\\Framework\\SkippedWithMessageException;\n" . $class];
         yield 'thrown skip exception' => [$head . $body('throw new \\PHPUnit\\Framework\\SkippedWithMessageException();')];
         yield 'qualified exit' => [$head . $body('\\exit(0);')];
+        yield 'code hidden by a brace inside a string' => [$head . $body('$s = "$a}";') . "function file_get_contents() {}\n"];
     }
 
     #[DataProvider('selfContainedViolations')]
@@ -172,7 +173,7 @@ final class AutomergeScopePolicyTest extends TestCase
                 public function testThing(string $a): void
                 {
                     self::assertSame($a, "{$a}");
-                }
+                    self::assertSame($a . '}', "$a}");                }
             }
 
             PHP;
