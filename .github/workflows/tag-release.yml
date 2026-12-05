@@ -1,0 +1,147 @@
+name: Automated Release Tag
+
+# After the weekly dependency pull request merges, tags the merge commit. The tag starts
+# release.yml, which is the only publisher. Every other change to composer.lock is ignored.
+
+on:
+  push:
+    branches: [main]
+    paths: [composer.lock]
+
+permissions: {}
+
+# One group per commit: a shared group would drop a queued run when another push arrives.
+concurrency:
+  group: tag-release-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  COMPOSER_NO_INTERACTION: "1"
+  UPDATE_BRANCH: chore/auto-dependency-update
+  RELEASE_BOT: curentis-release-bot[bot]
+
+jobs:
+  verify:
+    name: verify merged update
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # no secrets: this job runs repository and package code
+      pull-requests: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Was this the automated dependency pull request?
+        id: origin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          filter="
+            [ .[]
+              | select(.merged_at != null
+                  and .merge_commit_sha == \"${GITHUB_SHA}\"
+                  and .base.ref == \"main\"
+                  and .head.ref == \"${UPDATE_BRANCH}\"
+                  and .head.repo.full_name == \"${GITHUB_REPOSITORY}\"
+                  and .user.login == \"${RELEASE_BOT}\"
+                  and .user.type == \"Bot\")
+            ] | length"
+          # The commit-to-pull-request link can lag just after a merge.
+          found=0
+          for attempt in 1 2 3; do
+            found="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq "$filter")"
+            [[ "$found" != "0" || "$attempt" -eq 3 ]] && break
+            sleep 20
+          done
+          if [[ "$found" != "1" ]]; then
+            echo "::notice::Not an automated dependency merge; nothing to release."
+            exit 0
+          fi
+          echo "automated=true" >> "$GITHUB_OUTPUT"
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        if: steps.origin.outputs.automated == 'true'
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+
+      # Fails unless the merge changed only composer.lock, or exactly the prepared release.
+      - name: Verify the merged change
+        id: release
+        if: steps.origin.outputs.automated == 'true'
+        run: |
+          set -uo pipefail
+          status=0
+          tag="$(php tools/release-automation.php verify-merge "$GITHUB_SHA")" || status=$?
+          if [[ "$status" -eq 3 ]]; then
+            echo "::error::Automated release declined. Release manually (see .agents/skills/release)."
+          fi
+          [[ "$status" -eq 0 ]] || exit "$status"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Run the release check
+        if: steps.release.outputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          composer install --prefer-dist --no-progress --no-dev --no-scripts --no-plugins
+          php tools/check-release.php
+
+  tag:
+    name: create release tag
+    needs: verify
+    if: needs.verify.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release-automation
+    permissions: {} # the only write uses the GitHub App token below
+    steps:
+      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+
+      - name: Check setup
+        env:
+          CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$CLIENT_ID" || -z "$PRIVATE_KEY" ]]; then
+            echo "::error::GitHub App is not configured. See docs/automation.md."
+            exit 1
+          fi
+
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      # An App token, not GITHUB_TOKEN, so that the new tag starts release.yml.
+      - name: Create the tag
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "${APP_SLUG}[bot]" != "$RELEASE_BOT" ]]; then
+            echo "::error::The configured App is not ${RELEASE_BOT}; not releasing."
+            exit 1
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected tag name; not releasing."
+            exit 1
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${TAG}" -f "sha=${GITHUB_SHA}" --silent
