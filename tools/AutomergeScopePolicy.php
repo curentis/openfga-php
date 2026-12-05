@@ -167,6 +167,9 @@ final class AutomergeScopePolicy
                 }
             }
 
+            if (!$this->hasOnlyAllowedAttributes($new)) {
+                return 'new tests may only use CoversClass on the class, and DataProvider and TestWith inside it';
+            }
             if (!$this->isSelfContainedTestClass($path, $new)) {
                 return 'a new test must be one final class in the namespace of its path, with plain imports';
             }
@@ -202,6 +205,63 @@ final class AutomergeScopePolicy
         }
 
         return $count;
+    }
+
+    /**
+     * An allow-list, because PHPUnit attributes can skip, group, isolate or reorder tests, and can be
+     * written fully qualified so that no import shows them.
+     */
+    private function hasOnlyAllowedAttributes(string $code): bool
+    {
+        $braces = 0;
+        $nesting = null; // null outside an attribute list, otherwise the bracket depth inside it
+        $expectsName = false;
+        foreach (\PhpToken::tokenize($code) as $token) {
+            if ($token->is([\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT])) {
+                continue;
+            }
+            // By id throughout, so that brackets which are only text in a string are not counted.
+            if ($nesting === null) {
+                if ($token->is(\T_ATTRIBUTE)) {
+                    $nesting = 0;
+                    $expectsName = true;
+                } elseif ($token->is([\ord('{'), \T_CURLY_OPEN, \T_DOLLAR_OPEN_CURLY_BRACES])) {
+                    ++$braces;
+                } elseif ($token->is(\ord('}'))) {
+                    --$braces;
+                }
+
+                continue;
+            }
+            if ($expectsName && !$token->is(\ord(']'))) {
+                $allowed = $braces === 0 ? ['CoversClass'] : ['DataProvider', 'TestWith'];
+                $name = ltrim($token->text, '\\');
+                $short = str_starts_with($name, 'PHPUnit\\Framework\\Attributes\\')
+                    ? substr($name, strlen('PHPUnit\\Framework\\Attributes\\'))
+                    : $token->text;
+                if (!in_array($short, $allowed, true)) {
+                    return false;
+                }
+                $expectsName = false;
+
+                continue;
+            }
+            if ($token->is([\ord('('), \ord('['), \ord('{')])) {
+                ++$nesting;
+            } elseif ($token->is([\ord(')'), \ord('}')])) {
+                --$nesting;
+            } elseif ($token->is(\ord(']'))) {
+                if ($nesting === 0) {
+                    $nesting = null;
+                } else {
+                    --$nesting;
+                }
+            } elseif ($nesting === 0 && $token->is(\ord(','))) {
+                $expectsName = true;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -261,7 +321,11 @@ final class AutomergeScopePolicy
             return 'existing documentation may only gain lines';
         }
 
-        return preg_match('/<!--|\r/', implode("\n", $added)) === 1 ? 'adds an HTML comment or a carriage return' : null;
+        // A new link definition or fence can silently change what existing text links to or shows. "]:" is
+        // matched anywhere because definitions can be indented, quoted, or have a label wrapped over lines.
+        return preg_match('/<!--|\r|\]:|```|~~~/', implode("\n", $added)) === 1
+            ? 'adds an HTML comment, carriage return, link definition or code fence'
+            : null;
     }
 
     /**

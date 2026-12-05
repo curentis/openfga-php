@@ -196,6 +196,15 @@ final class AutomergeScopePolicyTest extends TestCase
         yield 'reordered' => ["Use the client.\n\n# Guide\n"];
         yield 'comment hides existing text' => ["# Guide\n<!--\n\nUse the client.\n"];
         yield 'carriage return' => ["# Guide\n\nUse the client.\nmore\rtext\n"];
+        $guide = "# Guide\n\nUse the client.\n";
+        yield 'link definition' => [$guide . "[client]: https://example.invalid/\n"];
+        yield 'indented link definition' => [$guide . "   [client]: https://example.invalid/\n"];
+        yield 'quoted link definition' => [$guide . "> [client]: https://example.invalid/\n"];
+        yield 'link definition with a wrapped label' => [$guide . "[the\nclient]: https://example.invalid/\n"];
+        yield 'code fence' => [$guide . "```\n"];
+        yield 'code fence with language' => [$guide . "  ```bash\n"];
+        yield 'tilde fence' => [$guide . "~~~\n"];
+        yield 'quoted fence' => [$guide . "> ```\n"];
     }
 
     #[DataProvider('docsEditsThatAreNotAdditions')]
@@ -220,6 +229,48 @@ final class AutomergeScopePolicyTest extends TestCase
             $code = $head . $attribute . "\nfinal class NewTest extends TestCase {}\n";
             self::assertNotSame([], $this->check([$this->change('A', 'tests/Unit/NewTest.php', new: $code)]), $attribute);
         }
+    }
+
+    /** @return iterable<string, array{string, string}> class-level attributes, class body */
+    public static function forbiddenAttributes(): iterable
+    {
+        $method = static fn(string $attribute): string => $attribute . ' public function testIt(): void {}';
+
+        yield 'qualified group on a method' => ['', $method('#[\PHPUnit\Framework\Attributes\Group("x")]')];
+        yield 'qualified test attribute' => ['', $method('#[\PHPUnit\Framework\Attributes\Test]')];
+        yield 'qualified depends' => ['', $method('#[\PHPUnit\Framework\Attributes\Depends("a")]')];
+        yield 'qualified external provider' => ['', $method('#[\PHPUnit\Framework\Attributes\DataProviderExternal(A::class, "a")]')];
+        yield 'qualified isolation' => ['', $method('#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]')];
+        yield 'second in a list' => ['', $method('#[TestWith([1]), \PHPUnit\Framework\Attributes\Before]')];
+        yield 'after a bracket inside a string' => ['', $method('#[TestWith(["]"]), Before]')];
+        yield 'bare name' => ['', $method('#[Before]')];
+        yield 'relative name' => ['', $method('#[Attributes\DataProvider("a")]')];
+        yield 'other attribute in the body' => ['', $method('#[\Override]')];
+        yield 'covers in the body' => ['', $method('#[CoversClass(A::class)]')];
+        yield 'on a property' => ['', '#[\PHPUnit\Framework\Attributes\Before] public int $a = 0;'];
+        yield 'on a parameter' => ['', 'public function t(#[\SensitiveParameter] string $a): void {}'];
+        yield 'qualified group on the class' => ['#[\PHPUnit\Framework\Attributes\Group("x")]', ''];
+        yield 'provider on the class' => ['#[DataProvider("a")]', ''];
+    }
+
+    #[DataProvider('forbiddenAttributes')]
+    public function testNewTestCannotUseOtherAttributes(string $classAttributes, string $body): void
+    {
+        self::assertNotSame([], $this->checkNewTest($classAttributes, $body));
+    }
+
+    public function testNewTestMayUseProvidersAndInlineRows(): void
+    {
+        $body = <<<'PHP'
+            #[DataProvider('rows'), TestWith([']', [1, 2]])]
+            public function testShort(): void {}
+
+            #[\PHPUnit\Framework\Attributes\DataProvider('rows')]
+            #[\PHPUnit\Framework\Attributes\TestWith(["a,b)"], "name")]
+            public function testQualified(): void {}
+            PHP;
+
+        self::assertSame([], $this->checkNewTest('#[\PHPUnit\Framework\Attributes\CoversClass(A::class)]', $body));
     }
 
     public function testEmptyDiffFails(): void
@@ -412,6 +463,17 @@ final class AutomergeScopePolicyTest extends TestCase
             $this->change('M', 'CHANGELOG.md', old: $changelog, new: $added),
             $this->change('M', 'tools/codegen/schemas.php', new: $schemas),
         ]));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function checkNewTest(string $classAttributes, string $body): array
+    {
+        $code = "<?php\ndeclare(strict_types=1);\nnamespace Curentis\\OpenFga\\Tests\\Unit;\n{$classAttributes}\n"
+            . "final class NewTest extends \\PHPUnit\\Framework\\TestCase {\n{$body}\n}\n";
+
+        return $this->check([$this->change('A', 'tests/Unit/NewTest.php', new: $code)]);
     }
 
     private function testClass(string $path): string
