@@ -5,3 +5,5 @@
 *.sarif
 sbom.cdx.json
 .env
+# Local review notes of the OpenFGA API sync (.agents/skills/openfga-api-sync)
+/.review/
