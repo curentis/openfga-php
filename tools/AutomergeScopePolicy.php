@@ -7,7 +7,7 @@ namespace Curentis\OpenFga\Tools;
 /**
  * Decides whether a diff is small and safe enough to be auto-merged by the OpenFGA API sync.
  *
- * Everything not listed here is rejected. This file runs from the base branch's copy, so it must
+ * Everything not listed here is rejected, including every change under tests/. This file runs from the base branch's copy, so it must
  * stay free of Composer autoloading and of any dependency outside PHP itself.
  */
 final class AutomergeScopePolicy
@@ -18,18 +18,6 @@ final class AutomergeScopePolicy
         'docs/openfga-api-automation.md',
     ];
 
-    /** The only PHPUnit imports a new test may have; none of them can skip, group or alias. */
-    private const PHPUNIT_IMPORTS = [
-        'PHPUnit\\Framework\\TestCase',
-        'PHPUnit\\Framework\\Attributes\\CoversClass',
-        'PHPUnit\\Framework\\Attributes\\DataProvider',
-        'PHPUnit\\Framework\\Attributes\\TestWith',
-    ];
-
-    private const EXCLUDED_PREFIXES = [
-        'tests/unit/tools/',
-    ];
-
     private const SUPPRESSIONS = [
         '@phpstan-ignore',
         '@psalm-suppress',
@@ -37,17 +25,6 @@ final class AutomergeScopePolicy
         '@psalm-taint-escape',
         '@codecoverageignore',
         '@infection-ignore',
-    ];
-
-    /**
-     * Skip, group-exclusion and no-assertion constructs that must not appear in a new test.
-     */
-    private const SKIP_PATTERNS = [
-        '/markTestSkipped|markTestIncomplete|expectNotToPerformAssertions/i',
-        '/@(group|requires|doesNotPerformAssertions)\b/i',
-        '/Attributes\\\\(Group\b|Requires|DoesNotPerformAssertions)/i',
-        '/#\[\s*(Group\b|Requires|DoesNotPerformAssertions)/i',
-        '/SkippedWith|SkippedTest|IncompleteTest/i',
     ];
 
     /** "/**" must be followed by whitespace: "/**\/" is a whole comment and what follows it is code. */
@@ -116,11 +93,6 @@ final class AutomergeScopePolicy
         if (in_array($lower, self::EXCLUDED, true)) {
             return 'excluded from auto-merge';
         }
-        foreach (self::EXCLUDED_PREFIXES as $prefix) {
-            if (str_starts_with($lower, $prefix)) {
-                return 'excluded from auto-merge';
-            }
-        }
 
         return $this->rejectContents($change);
     }
@@ -157,25 +129,6 @@ final class AutomergeScopePolicy
         if (preg_match('#\Asrc/Model/[A-Za-z0-9_]+\.php\z#', $path) === 1) {
             return $this->rejectCode($old, $new);
         }
-        if (preg_match('#\Atests/(Unit|Contract|Integration)/.*Test\.php\z#', $path) === 1) {
-            if ($change['status'] !== 'A') {
-                return 'existing tests are immutable for auto-merge: add a new test file instead';
-            }
-            foreach (self::SKIP_PATTERNS as $pattern) {
-                if (preg_match($pattern, $new) === 1) {
-                    return 'new tests must not skip, mark incomplete, group or disable assertions';
-                }
-            }
-
-            if (!$this->hasOnlyAllowedAttributes($new)) {
-                return 'new tests may only use CoversClass on the class, and DataProvider and TestWith inside it';
-            }
-            if (!$this->isSelfContainedTestClass($path, $new)) {
-                return 'a new test must be one final class in the namespace of its path, with plain imports';
-            }
-
-            return $this->rejectCode($old, $new);
-        }
 
         return 'not on the auto-merge allow-list';
     }
@@ -205,113 +158,6 @@ final class AutomergeScopePolicy
         }
 
         return $count;
-    }
-
-    /**
-     * An allow-list, because PHPUnit attributes can skip, group, isolate or reorder tests, and can be
-     * written fully qualified so that no import shows them.
-     */
-    private function hasOnlyAllowedAttributes(string $code): bool
-    {
-        $braces = 0;
-        $nesting = null; // null outside an attribute list, otherwise the bracket depth inside it
-        $expectsName = false;
-        foreach (\PhpToken::tokenize($code) as $token) {
-            if ($token->is([\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT])) {
-                continue;
-            }
-            // By id throughout, so that brackets which are only text in a string are not counted.
-            if ($nesting === null) {
-                if ($token->is(\T_ATTRIBUTE)) {
-                    $nesting = 0;
-                    $expectsName = true;
-                } elseif ($token->is([\ord('{'), \T_CURLY_OPEN, \T_DOLLAR_OPEN_CURLY_BRACES])) {
-                    ++$braces;
-                } elseif ($token->is(\ord('}'))) {
-                    --$braces;
-                }
-
-                continue;
-            }
-            if ($expectsName && !$token->is(\ord(']'))) {
-                $allowed = $braces === 0 ? ['CoversClass'] : ['DataProvider', 'TestWith'];
-                $name = ltrim($token->text, '\\');
-                $short = str_starts_with($name, 'PHPUnit\\Framework\\Attributes\\')
-                    ? substr($name, strlen('PHPUnit\\Framework\\Attributes\\'))
-                    : $token->text;
-                if (!in_array($short, $allowed, true)) {
-                    return false;
-                }
-                $expectsName = false;
-
-                continue;
-            }
-            if ($token->is([\ord('('), \ord('['), \ord('{')])) {
-                ++$nesting;
-            } elseif ($token->is([\ord(')'), \ord('}')])) {
-                --$nesting;
-            } elseif ($token->is(\ord(']'))) {
-                if ($nesting === 0) {
-                    $nesting = null;
-                } else {
-                    --$nesting;
-                }
-            } elseif ($nesting === 0 && $token->is(\ord(','))) {
-                $expectsName = true;
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * PHPUnit loads every test file into one process, so code outside the class (functions that shadow
-     * built-ins, other namespaces, top-level statements) could change how existing tests behave.
-     */
-    private function isSelfContainedTestClass(string $path, string $code): bool
-    {
-        $outline = [];
-        $depth = 0;
-        foreach (\PhpToken::tokenize($code) as $index => $token) {
-            if (($index === 0 && $token->is(\T_OPEN_TAG)) || $token->is([\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT])) {
-                continue;
-            }
-            // By id: is('}') would also match the text "}" inside an interpolated string.
-            if ($token->is([\ord('{'), \T_CURLY_OPEN, \T_DOLLAR_OPEN_CURLY_BRACES])) {
-                if ($depth++ === 0) {
-                    $outline[] = '{';
-                }
-            } elseif ($token->is(\ord('}'))) {
-                if (--$depth === 0) {
-                    $outline[] = '}';
-                }
-            } elseif ($depth === 0) {
-                $outline[] = $token->text;
-            }
-        }
-
-        $segments = explode('/', substr($path, strlen('tests/'), -strlen('.php')));
-        $class = array_pop($segments);
-        $namespace = implode('\\', ['Curentis', 'OpenFga', 'Tests', ...$segments]);
-        $name = '[A-Za-z0-9_\\\\]++';
-        $pattern = '~\Adeclare \( strict_types = 1 \) ; namespace ' . preg_quote($namespace, '~') . ' ; '
-            . '(?<imports>(?:use ' . $name . ' ; )*+)'
-            . '(?:#\[ (?:\\\\?PHPUnit\\\\Framework\\\\Attributes\\\\)?CoversClass \( ' . $name . ' :: class \) \] )*+'
-            . 'final class ' . preg_quote($class, '~')
-            . '(?: extends ' . $name . ')?+(?: implements ' . $name . '(?: , ' . $name . ')*+)?+ \{ \}\z~';
-        if (preg_match($pattern, implode(' ', $outline), $match) !== 1) {
-            return false;
-        }
-
-        preg_match_all('~use (\S++) ;~', $match['imports'], $imports);
-        foreach ($imports[1] as $import) {
-            $isPhpUnit = str_starts_with(strtolower(ltrim($import, '\\')), 'phpunit');
-            if ($isPhpUnit && !in_array($import, self::PHPUNIT_IMPORTS, true)) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private function rejectDocs(string $old, string $new): ?string

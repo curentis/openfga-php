@@ -118,68 +118,6 @@ final class AutomergeScopePolicyTest extends TestCase
         self::assertSame([], $this->check([$this->change('A', 'src/Model/NewThing.php', new: '<?php ')]));
     }
 
-    /** @return iterable<string, array{string}> */
-    public static function selfContainedViolations(): iterable
-    {
-        $head = "<?php\ndeclare(strict_types=1);\nnamespace Curentis\\OpenFga\\Tests\\Unit;\n";
-        $class = "final class NewTest extends \\PHPUnit\\Framework\\TestCase {}\n";
-        $body = static fn(string $code): string => str_replace('{}', '{ function t(): void { ' . $code . ' } }', $class);
-
-        yield 'other namespace' => [str_replace('Tests\\Unit', 'Http', $head) . $class];
-        yield 'namespace block' => [$head . "namespace Curentis\\OpenFga\\Http { function f() {} }\n" . $class];
-        yield 'top level function' => [$head . "function file_get_contents() {}\n" . $class];
-        yield 'top level statement' => [$head . "putenv('A=1');\n" . $class];
-        yield 'second class' => [$head . $class . "class Other {}\n"];
-        yield 'statement after class' => [$head . $class . "putenv('A=1');\n"];
-        yield 'closing tag' => [$head . $class . "?>\ntext\n"];
-        yield 'other class name' => [$head . str_replace('NewTest', 'OtherTest', $class)];
-        yield 'aliased attributes' => [$head . "use PHPUnit\\Framework\\Attributes as A;\n" . $class];
-        yield 'aliased framework' => [$head . "use PHPUnit\\Framework as F;\n" . $class];
-        yield 'imported skip exception' => [$head . "use PHPUnit\\Framework\\SkippedWithMessageException;\n" . $class];
-        yield 'thrown skip exception' => [$head . $body('throw new \\PHPUnit\\Framework\\SkippedWithMessageException();')];
-        yield 'qualified exit' => [$head . $body('\\exit(0);')];
-        yield 'code hidden by a brace inside a string' => [$head . $body('$s = "$a}";') . "function file_get_contents() {}\n"];
-    }
-
-    #[DataProvider('selfContainedViolations')]
-    public function testNewTestFileMustBeASingleSelfContainedTestClass(string $code): void
-    {
-        self::assertNotSame([], $this->check([$this->change('A', 'tests/Unit/NewTest.php', new: $code)]));
-    }
-
-    public function testOrdinaryNewTestClassPasses(): void
-    {
-        $code = <<<'PHP'
-            <?php
-
-            declare(strict_types=1);
-
-            namespace Curentis\OpenFga\Tests\Unit\Api;
-
-            use Curentis\OpenFga\Model\Store;
-            use PHPUnit\Framework\Attributes\DataProvider;
-            use PHPUnit\Framework\TestCase;
-
-            /** Docblock. */
-            final class NewThingTest extends TestCase
-            {
-                public static function rows(): array
-                {
-                    return [["x"]];
-                }
-
-                #[DataProvider('rows')]
-                public function testThing(string $a): void
-                {
-                    self::assertSame($a, "{$a}");
-                    self::assertSame($a . '}', "$a}");                }
-            }
-
-            PHP;
-
-        self::assertSame([], $this->check([$this->change('A', 'tests/Unit/Api/NewThingTest.php', new: $code)]));
-    }
-
     public function testDocsAcceptAddedLines(): void
     {
         $old = "# Guide\n\nUse the client.\n";
@@ -215,64 +153,6 @@ final class AutomergeScopePolicyTest extends TestCase
         self::assertNotSame([], $this->check([$this->change('M', 'docs/production.md', old: $old, new: $new)]));
     }
 
-    // B5
-    public function testNewTestClassMayDeclareWhatItCovers(): void
-    {
-        $head = "<?php\ndeclare(strict_types=1);\nnamespace Curentis\\OpenFga\\Tests\\Unit;\n"
-            . "use Curentis\\OpenFga\\Model\\Store;\nuse Curentis\\OpenFga\\Model\\User;\n"
-            . "use PHPUnit\\Framework\\Attributes\\CoversClass;\nuse PHPUnit\\Framework\\TestCase;\n";
-        $code = $head . "#[CoversClass(Store::class)]\n#[CoversClass(User::class)]\nfinal class NewTest extends TestCase {}\n";
-
-        self::assertSame([], $this->check([$this->change('A', 'tests/Unit/NewTest.php', new: $code)]));
-
-        foreach (['#[Other(Store::class)]', '#[CoversClass(f())]', '#[CoversClass(Store::class), Other]'] as $attribute) {
-            $code = $head . $attribute . "\nfinal class NewTest extends TestCase {}\n";
-            self::assertNotSame([], $this->check([$this->change('A', 'tests/Unit/NewTest.php', new: $code)]), $attribute);
-        }
-    }
-
-    /** @return iterable<string, array{string, string}> class-level attributes, class body */
-    public static function forbiddenAttributes(): iterable
-    {
-        $method = static fn(string $attribute): string => $attribute . ' public function testIt(): void {}';
-
-        yield 'qualified group on a method' => ['', $method('#[\PHPUnit\Framework\Attributes\Group("x")]')];
-        yield 'qualified test attribute' => ['', $method('#[\PHPUnit\Framework\Attributes\Test]')];
-        yield 'qualified depends' => ['', $method('#[\PHPUnit\Framework\Attributes\Depends("a")]')];
-        yield 'qualified external provider' => ['', $method('#[\PHPUnit\Framework\Attributes\DataProviderExternal(A::class, "a")]')];
-        yield 'qualified isolation' => ['', $method('#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]')];
-        yield 'second in a list' => ['', $method('#[TestWith([1]), \PHPUnit\Framework\Attributes\Before]')];
-        yield 'after a bracket inside a string' => ['', $method('#[TestWith(["]"]), Before]')];
-        yield 'bare name' => ['', $method('#[Before]')];
-        yield 'relative name' => ['', $method('#[Attributes\DataProvider("a")]')];
-        yield 'other attribute in the body' => ['', $method('#[\Override]')];
-        yield 'covers in the body' => ['', $method('#[CoversClass(A::class)]')];
-        yield 'on a property' => ['', '#[\PHPUnit\Framework\Attributes\Before] public int $a = 0;'];
-        yield 'on a parameter' => ['', 'public function t(#[\SensitiveParameter] string $a): void {}'];
-        yield 'qualified group on the class' => ['#[\PHPUnit\Framework\Attributes\Group("x")]', ''];
-        yield 'provider on the class' => ['#[DataProvider("a")]', ''];
-    }
-
-    #[DataProvider('forbiddenAttributes')]
-    public function testNewTestCannotUseOtherAttributes(string $classAttributes, string $body): void
-    {
-        self::assertNotSame([], $this->checkNewTest($classAttributes, $body));
-    }
-
-    public function testNewTestMayUseProvidersAndInlineRows(): void
-    {
-        $body = <<<'PHP'
-            #[DataProvider('rows'), TestWith([']', [1, 2]])]
-            public function testShort(): void {}
-
-            #[\PHPUnit\Framework\Attributes\DataProvider('rows')]
-            #[\PHPUnit\Framework\Attributes\TestWith(["a,b)"], "name")]
-            public function testQualified(): void {}
-            PHP;
-
-        self::assertSame([], $this->checkNewTest('#[\PHPUnit\Framework\Attributes\CoversClass(A::class)]', $body));
-    }
-
     public function testEmptyDiffFails(): void
     {
         self::assertNotSame([], $this->check([]));
@@ -304,69 +184,52 @@ final class AutomergeScopePolicyTest extends TestCase
         self::assertNotSame([], $this->check([$this->change('M', 'src/Model/Store.php', oldMode: '120000')]));
     }
 
-    public function testNewTestFilePasses(): void
+    /** @return iterable<string, array{string}> */
+    public static function pathsUnderTests(): iterable
     {
-        foreach (['tests/Unit/Api/NewThingTest.php', 'tests/Contract/NewTest.php', 'tests/Integration/NewTest.php'] as $path) {
-            self::assertSame([], $this->check([$this->change('A', $path, new: $this->testClass($path))]), $path);
-        }
+        yield 'unit' => ['tests/Unit/Api/NewThingTest.php'];
+        yield 'unit tools' => ['tests/Unit/Tools/NewTest.php'];
+        yield 'contract' => ['tests/Contract/NewTest.php'];
+        yield 'integration' => ['tests/Integration/NewTest.php'];
+        yield 'architecture' => ['tests/Architecture/NewTest.php'];
+        yield 'support' => ['tests/Support/Helper.php'];
+        yield 'fixture' => ['tests/Unit/fixtures/model.json'];
     }
 
-    public function testExistingTestFileCannotChange(): void
+    #[DataProvider('pathsUnderTests')]
+    public function testAnyChangeUnderTestsNeedsAHuman(string $path): void
     {
-        $errors = $this->check([$this->change('M', 'tests/Unit/VersionTest.php', old: "<?php\n", new: "<?php\n// more\n")]);
+        // An ordinary, well-formed test class, so that nothing but the location can be the objection.
+        $segments = explode('/', substr($path, strlen('tests/'), (int) strrpos($path, '.') - strlen('tests/')));
+        $class = array_pop($segments);
+        $code = "<?php\n\ndeclare(strict_types=1);\n\nnamespace Curentis\\OpenFga\\Tests\\" . implode('\\', $segments) . ";\n\n"
+            . "final class {$class} extends \\PHPUnit\\Framework\\TestCase {}\n";
 
-        self::assertNotSame([], $errors);
-    }
-
-    public function testArchitectureSupportToolTestsAndNonTestFilesFail(): void
-    {
-        foreach (
-            [
-                'tests/Architecture/NewTest.php',
-                'tests/Support/NewTest.php',
-                'tests/Support/Helper.php',
-                'tests/Unit/Tools/NewTest.php',
-                'tests/Unit/tools/NewTest.php',
-                'tests/Unit/Api/Helper.php',
-            ] as $path
-        ) {
-            self::assertNotSame([], $this->check([$this->change('A', $path, new: "<?php\n")]), $path);
-        }
+        // A rename reaches the policy as a deletion plus an addition.
+        self::assertNotSame([], $this->check([$this->change('A', $path, new: $code)]), 'added');
+        self::assertNotSame([], $this->check([$this->change('M', $path, old: $code, new: $code . "\n")]), 'modified');
+        self::assertNotSame([], $this->check([$this->change('D', $path, newMode: '000000', old: $code)]), 'deleted');
     }
 
     /** @return iterable<string, array{string}> */
-    public static function skipConstructs(): iterable
+    public static function forbiddenAdditionsToCode(): iterable
     {
-        yield 'skip' => ['<?php $this->markTestSkipped("x");'];
-        yield 'skip, other case' => ['<?php self::MARKTESTSKIPPED();'];
-        yield 'incomplete' => ['<?php $this->markTestIncomplete();'];
-        yield 'group attribute' => ['<?php #[Group("slow")] class A {}'];
-        yield 'group import' => ['<?php use PHPUnit\Framework\Attributes\Group;'];
-        yield 'group annotation' => ["<?php /** @group slow */\nclass A {}"];
-        yield 'requires attribute' => ['<?php #[\PHPUnit\Framework\Attributes\RequiresPhp("9")] class A {}'];
-        yield 'requires annotation' => ["<?php /** @requires PHP 9 */\nclass A {}"];
-        yield 'no assertions' => ['<?php #[DoesNotPerformAssertions] class A {}'];
-        yield 'exit' => ['<?php exit(0);'];
-        yield 'die' => ['<?php die;'];
-        yield 'eval' => ['<?php eval($x);'];
-        yield 'phpstan ignore' => ["<?php // @phpstan-ignore-next-line\n"];
-        yield 'psalm suppress' => ["<?php /** @psalm-suppress MixedAssignment */\n"];
-        yield 'coverage ignore' => ["<?php // @codeCoverageIgnore\n"];
-        yield 'mutation ignore' => ["<?php // @infection-ignore-all\n"];
+        yield 'exit' => ['exit(0);'];
+        yield 'qualified exit' => ['\exit(0);'];
+        yield 'die' => ['die;'];
+        yield 'eval' => ['eval($x);'];
+        yield 'phpstan ignore' => ["// @phpstan-ignore-next-line\n"];
+        yield 'psalm suppress' => ["/** @psalm-suppress All */\n"];
+        yield 'coverage ignore' => ["// @codeCoverageIgnoreStart\n"];
+        yield 'mutation ignore' => ["// @infection-ignore-all\n"];
     }
 
-    #[DataProvider('skipConstructs')]
-    public function testNewTestFileCannotSkipOrSuppress(string $code): void
+    #[DataProvider('forbiddenAdditionsToCode')]
+    public function testSourceCannotGainSuppressionsOrExit(string $code): void
     {
-        self::assertNotSame([], $this->check([$this->change('A', 'tests/Unit/NewTest.php', new: $code)]));
-    }
+        $errors = $this->check([$this->change('M', 'src/Model/Store.php', old: '<?php ', new: '<?php ' . $code)]);
 
-    public function testSourceCannotGainSuppressionsOrExit(): void
-    {
-        foreach (['<?php // @psalm-suppress All', '<?php // @codeCoverageIgnoreStart', '<?php exit;'] as $code) {
-            $errors = $this->check([$this->change('M', 'src/Model/Store.php', old: '<?php ', new: $code)]);
-            self::assertNotSame([], $errors, $code);
-        }
+        self::assertNotSame([], $errors);
     }
 
     public function testExistingSuppressionMayStay(): void
@@ -385,8 +248,8 @@ final class AutomergeScopePolicyTest extends TestCase
         self::assertNotSame([], $errors);
 
         $errors = $this->check(
-            [$this->change('A', 'tests/Unit/client/NewTest.php', new: '<?php ')],
-            ['tests/Unit/Client/OpenFgaClientTest.php'],
+            [$this->change('A', 'src/Model/NewThing.php', new: '<?php ')],
+            ['src/model/Store.php'],
         );
         self::assertNotSame([], $errors);
     }
@@ -463,26 +326,6 @@ final class AutomergeScopePolicyTest extends TestCase
             $this->change('M', 'CHANGELOG.md', old: $changelog, new: $added),
             $this->change('M', 'tools/codegen/schemas.php', new: $schemas),
         ]));
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function checkNewTest(string $classAttributes, string $body): array
-    {
-        $code = "<?php\ndeclare(strict_types=1);\nnamespace Curentis\\OpenFga\\Tests\\Unit;\n{$classAttributes}\n"
-            . "final class NewTest extends \\PHPUnit\\Framework\\TestCase {\n{$body}\n}\n";
-
-        return $this->check([$this->change('A', 'tests/Unit/NewTest.php', new: $code)]);
-    }
-
-    private function testClass(string $path): string
-    {
-        $parts = explode('/', substr($path, strlen('tests/'), -strlen('.php')));
-        $class = array_pop($parts);
-
-        return "<?php\n\ndeclare(strict_types=1);\n\nnamespace Curentis\\OpenFga\\Tests\\" . implode('\\', $parts) . ";\n\n"
-            . "final class {$class} extends \\PHPUnit\\Framework\\TestCase {}\n";
     }
 
     /**
