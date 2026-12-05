@@ -77,9 +77,17 @@ final class SpecStructureTest extends TestCase
         exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($script) . ' < ' . escapeshellarg($file) . ' 2>&1', $output, $code);
         unlink($file);
 
-        return [$code, implode("\n", array_map(
+        return [$code, $this->lines($output)];
+    }
+
+    /**
+     * @param array<array-key, mixed> $output
+     */
+    private function lines(array $output): string
+    {
+        return implode("\n", array_map(
             static fn(mixed $line): string => is_string($line) ? $line : '',
             $output,
-        ))];
+        ));
     }
 }
