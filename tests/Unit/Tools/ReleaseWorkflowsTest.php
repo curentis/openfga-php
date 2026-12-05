@@ -30,6 +30,15 @@ final class ReleaseWorkflowsTest extends TestCase
         self::assertStringContainsString('package-ecosystem: github-actions', $dependabot);
     }
 
+    /** CI relies on the lock holding Guzzle 7; a separate matrix cell covers Guzzle 8. */
+    public function testWeeklyUpdateKeepsTheLockOnGuzzleSeven(): void
+    {
+        self::assertStringContainsString(
+            "--with 'guzzlehttp/guzzle:^7.9'",
+            $this->job('dependency-update.yml', 'resolve'),
+        );
+    }
+
     public function testTagIsOnlyCreatedForTheReleaseBotAfterTheReleaseChecks(): void
     {
         $verify = $this->job('tag-release.yml', 'verify');
