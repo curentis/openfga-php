@@ -8,7 +8,7 @@ For maintainers. A weekly **local** Claude task keeps the SDK in step with [open
 2. **Build.** In a dedicated worktree (`.review/worktree`), vendor the spec byte for byte. A Sonnet subagent writes the code on `feat/openfga-api-sync-<upstream sha>`.
 3. **Verify.** Scope gate (read from a fresh clone of the remote), `composer check`, integration tests against a local OpenFGA container.
 4. **Pull request.** The run pushes and opens it.
-5. **Review.** A read-only Opus reviewer, then a read-only Fable reviewer, each seeing the diff for the first time. They get the diff without the vendored spec, plus a summary of how the spec's structure changed with all descriptions removed (`tools/summarize-spec.php`). At most three fix rounds.
+5. **Review.** A read-only Opus reviewer, then a read-only Fable reviewer, each seeing the diff for the first time. They get the diff without the vendored spec, a summary of how the spec's structure changed with descriptions removed (`tools/summarize-spec.php`), and a read-only copy of the commit without `spec/`, made in a temporary directory. They are not given the worktree. At most three fix rounds.
 6. **Auto-merge.** Squash auto-merge with `--match-head-commit`, only if both approve the same head commit, the gate passes, and tests and checks are green. Otherwise the pull request stays open and you are told why.
 
 Review verdicts and run notes are written under `.review/` (ignored by git) and are never posted to GitHub. The run never releases or tags.
@@ -23,10 +23,10 @@ A newer server release without a spec change is only reported. Updating compose,
 |---|---|
 | `spec/openapi.json`, `spec/SOURCE` | Must equal `docs/openapiv3/apidocs.openapi.json` at a commit on openfga/api `main`, not older than the current pin |
 | Files directly in `src/Model` | No new suppressions, `exit`, `die` or `eval` |
-| New `*Test.php` files in `tests/Unit` (not `Tools`), `tests/Contract`, `tests/Integration` | One `final` class in the namespace of its path, plain imports, no skips, groups, requirements or suppressions |
+| New `*Test.php` files in `tests/Unit` (not `Tools`), `tests/Contract`, `tests/Integration` | One `final` class in the namespace of its path, plain imports, no attributes but `CoversClass` on the class and `DataProvider`/`TestWith` inside it, no skips or suppressions |
 | `tools/codegen/schemas.php` | Only a list of schema names |
 | `CHANGELOG.md` | Only lines added under `## [Unreleased]`, no version headings |
-| Existing pages directly in `docs/` (not the automation guides) | Added lines only, no HTML comments; no new files |
+| Existing pages directly in `docs/` (not the automation guides) | Added lines only, with no HTML comments, link reference definitions or code fences; no new files |
 
 Everything else needs a human, including `src/Api`, `src/Client`, `src/Http`, `src/Credentials`, `src/Version.php`, so a sync that adds an endpoint or parameter is never merged unattended. The same goes for any change to an existing test, deletions, renames, symlinks and executable files. So a removed upstream schema (a deleted model class) is never auto-merged.
 
@@ -40,6 +40,16 @@ php tools/check-automerge-scope.php --base origin/main --head HEAD --upstream-re
 Exit code `0` is in scope, `1` needs a human, `2` means the check could not run.
 
 The gate limits **which** files change and rejects some obvious tricks. It does not prove the new code is correct or harmless; that is what the tests and reviews are for. **A new test file is arbitrary code.** The gate checks its shape (one class, plain imports), not what its methods do. They run on the maintainer's machine and in CI, and can read the environment and files, use the network, start processes, and change global state that affects other tests. Only the reviews guard against that. Added documentation lines can likewise say anything, such as a wrong install command. The content checks on PHP (suppressions, skips, `exit`) match text and tokens, and deliberately obfuscated code can get past them.
+
+### Upstream text that still reaches the reviewers
+
+Removing descriptions does not remove everything upstream or a model wrote:
+
+- the structural summary keeps names (paths, operations, schemas, properties, parameters), enum values, patterns, defaults and formats;
+- generated models carry the same names and enum values;
+- code, comments, test data, changelog entries and documentation written by the build agent are in the diff and the copy, and that agent read the raw spec diff.
+
+Reviewers are told to treat all of it as data. Withholding the worktree and `spec/` is also an instruction rather than isolation: a reviewer runs as the same user and could read them.
 
 ## Set up the weekly task
 
@@ -77,6 +87,7 @@ Then use **Run now** once, watch it, and approve only the permissions you are co
 - It is not a required check. As long as it is not, it cannot block a merge, and an armed auto-merge does not wait for it. The run waits for it before enabling auto-merge, which is a local promise.
 - Because it also runs whenever auto-merge is enabled, it fails on any ordinary pull request (for example a dependency update) that has auto-merge on. If you make it required, such pull requests must be merged by hand.
 - Other pull requests are not checked.
+- If you make it required, note that the earlier run that did nothing (before auto-merge was enabled) already reported success for that commit, so enabling auto-merge can merge before the new run reports.
 - Once required, a sync pull request that legitimately needs out-of-scope changes stays red. Review it and reopen it from a branch with a different name, without auto-merge.
 
 The run also leaves the pull request for a human if anything under `.github/` differs from `main`.
