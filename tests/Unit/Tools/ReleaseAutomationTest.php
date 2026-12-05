@@ -422,10 +422,18 @@ final class ReleaseAutomationTest extends TestCase
         ];
         $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->root, $environment);
         self::assertIsResource($process);
-        $out = (string) stream_get_contents($pipes[1]);
-        $err = (string) stream_get_contents($pipes[2]);
+        $out = $this->readPipe($pipes, 1);
+        $err = $this->readPipe($pipes, 2);
 
         return [proc_close($process), $out, $err];
+    }
+
+    private function readPipe(mixed $pipes, int $descriptor): string
+    {
+        $pipe = is_array($pipes) ? ($pipes[$descriptor] ?? null) : null;
+        self::assertIsResource($pipe);
+
+        return (string) stream_get_contents($pipe);
     }
 
     private function remove(string $path): void

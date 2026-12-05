@@ -285,9 +285,22 @@ final class ReleaseAutomation
         if ($process === false) {
             throw new \RuntimeException('Cannot start git.');
         }
-        $output = (string) stream_get_contents($pipes[1]);
-        $error = (string) stream_get_contents($pipes[2]);
+        $output = $this->readPipe($pipes, 1);
+        $error = $this->readPipe($pipes, 2);
 
         return [proc_close($process), $output, $error];
+    }
+
+    /**
+     * Takes mixed because not every supported analyser version types proc_open's $pipes.
+     */
+    private function readPipe(mixed $pipes, int $descriptor): string
+    {
+        $pipe = is_array($pipes) ? ($pipes[$descriptor] ?? null) : null;
+        if (!is_resource($pipe)) {
+            throw new \RuntimeException('Cannot read from git.');
+        }
+
+        return (string) stream_get_contents($pipe);
     }
 }

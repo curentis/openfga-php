@@ -289,9 +289,17 @@ final class TagReleaseStepsTest extends TestCase
             ],
         );
         self::assertIsResource($process);
-        $output = (string) stream_get_contents($pipes[1]);
+        $output = $this->readPipe($pipes, 1);
 
         return [proc_close($process), $output];
+    }
+
+    private function readPipe(mixed $pipes, int $descriptor): string
+    {
+        $pipe = is_array($pipes) ? ($pipes[$descriptor] ?? null) : null;
+        self::assertIsResource($pipe);
+
+        return (string) stream_get_contents($pipe);
     }
 
     /**
