@@ -40,13 +40,15 @@ function automergeScopeGit(string $directory, array $arguments): array
         $environment['GIT_OBJECT_DIRECTORY'],
         $environment['GIT_ALTERNATE_OBJECT_DIRECTORIES'],
     );
+    // Files rather than pipes: no deadlock on large blobs or a chatty stderr.
+    $output = tmpfile();
     $errors = tmpfile();
-    if ($errors === false) {
+    if ($output === false || $errors === false) {
         throw new RuntimeException('cannot create a temporary file');
     }
     $process = proc_open(
         ['git', '--no-replace-objects', '-C', $directory, ...$arguments],
-        [1 => ['pipe', 'w'], 2 => $errors],
+        [1 => $output, 2 => $errors],
         $pipes,
         null,
         $environment,
@@ -54,10 +56,14 @@ function automergeScopeGit(string $directory, array $arguments): array
     if ($process === false) {
         throw new RuntimeException('cannot start git');
     }
-    $output = stream_get_contents($pipes[1]);
-    fclose($pipes[1]);
+    $code = proc_close($process);
+    rewind($output);
+    $contents = stream_get_contents($output);
+    if ($contents === false) {
+        throw new RuntimeException('cannot read the output of git');
+    }
 
-    return [proc_close($process), $output === false ? '' : $output];
+    return [$code, $contents];
 }
 
 /**
