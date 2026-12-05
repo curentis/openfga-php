@@ -22,13 +22,13 @@ A newer server release without a spec change is only reported. Updating compose,
 | May be auto-merged | Rule |
 |---|---|
 | `spec/openapi.json`, `spec/SOURCE` | Must equal `docs/openapiv3/apidocs.openapi.json` at a commit on openfga/api `main`, not older than the current pin |
-| `src/Api/**.php` (not `CallOptionsTransport.php`), `src/Model/**.php` | No new suppressions, `exit`, `die` or `eval` |
-| New `*Test.php` files in `tests/Unit` (not `Tools`), `tests/Contract`, `tests/Integration` | No skips, groups, requirements or suppressions |
+| Changes to `src/Api/OpenFgaApi.php`; files directly in `src/Model` | No new suppressions, `exit`, `die` or `eval` |
+| New `*Test.php` files in `tests/Unit` (not `Tools`), `tests/Contract`, `tests/Integration` | One `final` class in the namespace of its path, plain imports, no skips, groups, requirements or suppressions |
 | `tools/codegen/schemas.php` | Only a list of schema names |
 | `CHANGELOG.md` | Only lines added under `## [Unreleased]`, no version headings |
-| `docs/**.md` (not the automation guides) | |
+| Existing pages directly in `docs/` (not the automation guides) | No new files |
 
-Everything else needs a human, including `src/Client`, `src/Http`, `src/Credentials`, `src/Version.php`, any change to an existing test, deletions, renames, symlinks and executable files. So a removed upstream schema (a deleted model class) is never auto-merged.
+Everything else needs a human, including `src/Client`, `src/Http`, `src/Credentials`, `src/Version.php`, public interfaces, any change to an existing test, deletions, renames, symlinks and executable files. So a removed upstream schema (a deleted model class) is never auto-merged.
 
 Run it by hand:
 
@@ -39,7 +39,7 @@ php tools/check-automerge-scope.php --base origin/main --head HEAD --upstream-re
 
 Exit code `0` is in scope, `1` needs a human, `2` means the check could not run.
 
-The gate limits **which** files change. It does not prove the new code is correct or harmless; that is what the tests and reviews are for.
+The gate limits **which** files change and rejects some obvious tricks. It does not prove the new code is correct or harmless; that is what the tests and reviews are for. In particular `OpenFgaApi.php` builds every API request, so only the reviews protect what changes inside it. The content checks on PHP (suppressions, skips, `exit`) match text and tokens, and deliberately obfuscated code can get past them.
 
 ## Set up the weekly task
 
