@@ -99,7 +99,7 @@ jobs:
       fail-fast: false
       matrix:
         php: ["8.3", "8.4", "8.5"]
-        openfga: ["v1.10.0", "v1.21.0"]
+        openfga: ["v1.10.0", "v1.23.0"]
     env:
       FGA_API_URL: http://localhost:8080
       FGA_PRESHARED_API_URL: http://localhost:8081
