@@ -1,7 +1,8 @@
 name: Automation guard
 
 # Re-checks pull requests from the local OpenFGA API sync (docs/openfga-api-automation.md), and any
-# pull request that has auto-merge enabled. The gate script is taken from the base commit; nothing from
+# pull request that has auto-merge enabled, except the release App's own dependency update, whose files
+# the API sync gate does not allow. The gate script is taken from the base commit; nothing from
 # the pull request is checked out or executed. Other pull requests pass without doing anything.
 #
 # NOT TAMPER-PROOF: GitHub takes this workflow file from the pull request's merge ref, so a pull request
@@ -25,7 +26,13 @@ jobs:
     permissions:
       contents: read
     env:
-      GUARDED: ${{ startsWith(github.head_ref, 'feat/openfga-api-sync-') || github.event.pull_request.auto_merge != null }}
+      GUARDED: >-
+        ${{ startsWith(github.head_ref, 'feat/openfga-api-sync-') ||
+        (github.event.pull_request.auto_merge != null && !(
+        github.head_ref == 'chore/auto-dependency-update' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login == 'curentis-release-bot[bot]' &&
+        github.actor == 'curentis-release-bot[bot]')) }}
     steps:
       - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
         with:
