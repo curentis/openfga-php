@@ -98,7 +98,7 @@ Then use **Run now** once, watch it, and approve only the permissions you are co
 
 **Code-owner review is switched on but not currently effective.** `.github/CODEOWNERS` names `@curentis/openfga-php-maintainers`, but `curentis` is a user account, which cannot have teams. That team does not exist, so no code owner is assigned, also not for `.github/` or `tools/`. To fix it, name accounts with write access there, or move the repository to an organization that has the team.
 
-**Not a control:** `.github/workflows/automation-guard.yml` re-runs the scope gate and the spec comparison for branches starting with `feat/openfga-api-sync-`, and for any pull request with auto-merge enabled, using the gate script from the base commit.
+**Not a control:** `.github/workflows/automation-guard.yml` re-runs the scope gate and the spec comparison for branches starting with `feat/openfga-api-sync-`, and for any pull request with auto-merge enabled, using the gate script from the base commit. The release App's own dependency update (`chore/auto-dependency-update`, same repository, opened by `curentis-release-bot[bot]`, with the event that started the run also coming from it) is skipped: it changes files this gate does not allow. If a person edits, reopens or updates that pull request, the guard runs and fails.
 
 **This guard is not tamper-proof.** GitHub takes the workflow file from the pull request's merge ref, so a pull request can edit it and make the check pass. It cannot be the basis for unattended merging. Also:
 
