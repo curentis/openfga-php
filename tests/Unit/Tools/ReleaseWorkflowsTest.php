@@ -48,9 +48,22 @@ final class ReleaseWorkflowsTest extends TestCase
         self::assertStringContainsString('.head.ref == \"${UPDATE_BRANCH}\"', $verify);
         self::assertStringContainsString('.head.repo.full_name == \"${GITHUB_REPOSITORY}\"', $verify);
         self::assertStringContainsString('.merge_commit_sha == \"${GITHUB_SHA}\"', $verify);
-        self::assertStringContainsString('release-automation.php verify-merge "$GITHUB_SHA"', $verify);
+        // The verifier is taken from the parent commit, so the merge cannot rewrite its own check.
+        self::assertStringContainsString('git cat-file blob "${GITHUB_SHA}^:tools/${file}"', $verify);
+        self::assertStringContainsString('php "$trusted/release-automation.php" verify-merge "$GITHUB_SHA"', $verify);
+        self::assertStringNotContainsString('php tools/release-automation.php', $verify);
         self::assertStringContainsString('php tools/check-release.php', $verify);
+        self::assertStringContainsString('::warning::', $verify);
         self::assertStringContainsString('-f "sha=${GITHUB_SHA}"', $this->job('tag-release.yml', 'tag'));
+    }
+
+    /** A pull request from any other App would merge and then never be tagged. */
+    public function testOpeningThePullRequestRequiresTheReleaseBot(): void
+    {
+        self::assertStringContainsString(
+            '"${APP_SLUG}[bot]" != "curentis-release-bot[bot]"',
+            $this->job('dependency-update.yml', 'open-pr'),
+        );
     }
 
     public function testJobsHoldingTheAppKeyRunNoRepositoryOrPackageCode(): void

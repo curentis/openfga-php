@@ -217,6 +217,11 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
+          # tag-release.yml only tags this bot's pull requests.
+          if [[ "${APP_SLUG}[bot]" != "curentis-release-bot[bot]" ]]; then
+            echo "::error::The configured App is not curentis-release-bot[bot]."
+            exit 1
+          fi
           title="chore(deps): update composer dependencies"
           files=(composer.lock)
           if [[ -n "$TAG" ]]; then

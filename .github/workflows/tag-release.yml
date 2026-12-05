@@ -63,6 +63,9 @@ jobs:
             sleep 20
           done
           if [[ "$found" != "1" ]]; then
+            if ! git diff --quiet "${GITHUB_SHA}^" "$GITHUB_SHA" -- src/Version.php; then
+              echo "::warning::Version changed but this is not a recognised automated merge, so no tag was created."
+            fi
             echo "::notice::Not an automated dependency merge; nothing to release."
             exit 0
           fi
@@ -76,13 +79,19 @@ jobs:
           tools: composer:v2
 
       # Fails unless the merge changed only composer.lock, or exactly the prepared release.
+      # The verifier comes from the parent commit, so a merge cannot rewrite its own check.
       - name: Verify the merged change
         id: release
         if: steps.origin.outputs.automated == 'true'
         run: |
           set -uo pipefail
+          trusted="$RUNNER_TEMP/trusted"
+          mkdir -p "$trusted"
+          for file in release-automation.php ReleaseAutomation.php ReleaseDeclinedException.php; do
+            git cat-file blob "${GITHUB_SHA}^:tools/${file}" > "$trusted/$file" || exit 1
+          done
           status=0
-          tag="$(php tools/release-automation.php verify-merge "$GITHUB_SHA")" || status=$?
+          tag="$(php "$trusted/release-automation.php" verify-merge "$GITHUB_SHA")" || status=$?
           if [[ "$status" -eq 3 ]]; then
             echo "::error::Automated release declined. Release manually (see .agents/skills/release)."
           fi
