@@ -17,7 +17,7 @@ The pull request contains `composer.lock`, the new `Version::VERSION` and a `CHA
 
 No bump is prepared, and **the pull request still opens with `composer.lock` only**, when any of these is true:
 
-- `src/` or `composer.json` changed since the latest `vX.Y.Z` tag (including `require-dev` changes).
+- `src/`, `composer.json` (including `require-dev`), `LICENSE`, `NOTICE` or `.gitattributes` changed since the latest `vX.Y.Z` tag.
 - `## [Unreleased]` in `CHANGELOG.md` has entries, or the changelog does not have the expected headings and compare link.
 - `Version::VERSION` does not match the latest tag, or that tag is not an ancestor of `main`.
 - There is no `vX.Y.Z` tag.
@@ -29,13 +29,21 @@ The lock file only affects development of this repository, so holding it back un
 All of these, otherwise no tag is created:
 
 - The commit is the merge commit of a merged pull request authored by `curentis-release-bot[bot]`, from `chore/auto-dependency-update` in this repository, into `main`.
+- That pull request has exactly one commit, with the bot as both author and committer.
 - It changes only `composer.lock`, or exactly `composer.lock`, `src/Version.php` and `CHANGELOG.md`.
 - `Version.php` differs only in the version, which is the next patch.
 - `CHANGELOG.md` is exactly the generated section.
-- `src/` and `composer.json` did not change between the latest tag and the commit before the merge, so work that landed while the pull request was open does not ship as a patch.
+- None of the paths listed above changed between the latest tag and the commit before the merge, so work that landed while the pull request was open does not ship as a patch.
 - `tools/check-release.php` passes.
+- `Version::VERSION` in the commit, read again through the API by the job that creates the tag, equals the tag.
 
 The tag always points at the verified commit, even if `main` has moved on. The verifier is run from the parent commit, so the merge being checked cannot change it.
+
+The one-commit rule applies when there is a tag to create. Do not use **Update branch** or push fixes to the weekly pull request: that adds a commit, and the run fails instead of tagging. Run **Weekly Dependency Update** again to rebuild it.
+
+The commit rule is only a second check, because commit author and committer can be forged by anyone able to push to the branch. [Restricting the update branch](#3-tag-rules) is the stronger control.
+
+If `src/Version.php` and `composer.lock` change in a merge that is not recognised as the bot's pull request, the run fails and creates no tag.
 
 ## Security model
 
@@ -78,7 +86,7 @@ Create two **tag rulesets** for `refs/tags/v*`:
 
 Two rulesets are needed because a bypass actor bypasses every rule in its ruleset.
 
-Also create a **branch ruleset** for `chore/auto-dependency-update` that restricts creations and updates, with only the release App on the bypass list. The tag workflow identifies the pull request by its author and branch, not by who pushed each commit, and a workflow file changed on that branch takes effect when it merges. Do this before choosing option B below.
+Also create a **branch ruleset** for `chore/auto-dependency-update` that restricts creations and updates, with only the release App on the bypass list. This is the control over what reaches that branch: the tag workflow's commit check relies on metadata that can be forged, and a workflow file changed on the branch takes effect when it merges. Do this before choosing option B below.
 
 ### 4. Auto-merge
 
@@ -97,7 +105,7 @@ Today one ruleset requires one approval, code-owner review, approval of the last
 | A: always | Pull request required (0 approvals, squash only), required checks `gate` and `automation-guard` on an up-to-date branch, linear history, no force-push, no deletion | Nobody |
 | B: approvals | 1 approval, code-owner review, approval of the last push, dismiss stale approvals | The release App only, "for pull requests only" |
 
-- `automation-guard` comes from `.github/workflows/automation-guard.yml`. Add it as a required check only after that workflow is on `main` and has reported once, or every pull request will wait for it.
+- `automation-guard` comes from `.github/workflows/automation-guard.yml`, which arrives with pull request #33. Merge that first and add the check as required only after it has reported once, or every pull request will wait for it.
 - **Not verified:** whether GitHub's native auto-merge honours a bypass in ruleset B. Test it with one run. If the pull request still waits for approval, nothing is unsafe; you are back to option A.
 - What it gives up: no person has to look at a change the release App merges. Whoever obtains the App key, or gets code onto `main` that runs in `release-automation`, can merge and tag anything that passes the required checks. Those checks run from the pull request's own branch.
 - Add other bot Apps to the bypass list only if their pull requests should also merge unreviewed.
@@ -114,7 +122,7 @@ Close any open Dependabot pull requests for Composer packages. Then run **Weekly
 
 ## Behaviour to know about
 
-- Applications that install this package ignore its `composer.lock`. An automated patch release differs from the previous one only in `Version::VERSION` and the changelog.
+- Applications that install this package ignore its `composer.lock`. An automated patch release has the same `src/` code (apart from `Version::VERSION`), `composer.json`, `LICENSE`, `NOTICE` and `.gitattributes` as the previous one. Its package differs in the version and the changelog, and in any change since that release to other shipped files, such as `README.md` or `SUPPORTED_RUNTIMES.md`.
 - The changelog date is the day the pull request was prepared, not the day it was merged.
 - Dependabot now updates GitHub Actions only. The weekly run updates within the constraints in `composer.json`, so a new major version of a dependency has to be added by hand.
 - The lock stays on Guzzle 7 (`--with` in `dependency-update.yml`). CI tests Guzzle 8 in its own matrix cell.
@@ -124,6 +132,12 @@ Close any open Dependabot pull requests for Composer packages. Then run **Weekly
 - Closing the bot's pull request does not reject an update: the next run proposes it again.
 - Do not push to `chore/auto-dependency-update`. The workflow overwrites it.
 - GitHub disables scheduled workflows in public repositories after 60 days without repository activity.
+
+## Manual releases
+
+Prepare a manual release in a pull request that does not change `composer.lock`. The tag workflow then does not run, and you tag the merged commit yourself.
+
+If the release also needs a new lock (for example after a `composer.json` change), merge it anyway and expect **Automated Release Tag** to fail once: it will not tag a version change it did not prepare. Tag the merged commit by hand, following `.agents/skills/release/SKILL.md`, and leave the failed run as it is.
 
 ## If a release does not happen
 
