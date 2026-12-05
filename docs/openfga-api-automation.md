@@ -6,9 +6,9 @@ For maintainers. A weekly **local** Claude task keeps the SDK in step with [open
 
 1. **Detect.** Compare the upstream OpenAPI 3 document with the commit pinned in `spec/SOURCE`, and the latest server release tag with `docker-compose.test.yml`. Nothing new: the run ends.
 2. **Build.** In a dedicated worktree (`.review/worktree`), vendor the spec byte for byte. A Sonnet subagent writes the code on `feat/openfga-api-sync-<upstream sha>`.
-3. **Verify.** Scope gate, `composer check`, integration tests against a local OpenFGA container.
+3. **Verify.** Scope gate (read from a fresh clone of the remote), `composer check`, integration tests against a local OpenFGA container.
 4. **Pull request.** The run pushes and opens it.
-5. **Review.** A read-only Opus reviewer, then a read-only Fable reviewer, each seeing the diff for the first time. At most three fix rounds.
+5. **Review.** A read-only Opus reviewer, then a read-only Fable reviewer, each seeing the diff for the first time. They get the diff without the vendored spec, plus a summary of how the spec's structure changed with all descriptions removed (`tools/summarize-spec.php`). At most three fix rounds.
 6. **Auto-merge.** Squash auto-merge with `--match-head-commit`, only if both approve the same head commit, the gate passes, and tests and checks are green. Otherwise the pull request stays open and you are told why.
 
 Review verdicts and run notes are written under `.review/` (ignored by git) and are never posted to GitHub. The run never releases or tags.
@@ -17,18 +17,18 @@ A newer server release without a spec change is only reported. Updating compose,
 
 ## The scope gate
 
-`tools/check-automerge-scope.php` reads git objects only and allows nothing that is not listed. The run executes the copy on `main`, never the one on the branch.
+`tools/check-automerge-scope.php` reads git objects only and allows nothing that is not listed. The run executes the copy on the remote's `main`, taken from a fresh clone, never the one on the branch.
 
 | May be auto-merged | Rule |
 |---|---|
 | `spec/openapi.json`, `spec/SOURCE` | Must equal `docs/openapiv3/apidocs.openapi.json` at a commit on openfga/api `main`, not older than the current pin |
-| Changes to `src/Api/OpenFgaApi.php`; files directly in `src/Model` | No new suppressions, `exit`, `die` or `eval` |
+| Files directly in `src/Model` | No new suppressions, `exit`, `die` or `eval` |
 | New `*Test.php` files in `tests/Unit` (not `Tools`), `tests/Contract`, `tests/Integration` | One `final` class in the namespace of its path, plain imports, no skips, groups, requirements or suppressions |
 | `tools/codegen/schemas.php` | Only a list of schema names |
 | `CHANGELOG.md` | Only lines added under `## [Unreleased]`, no version headings |
-| Existing pages directly in `docs/` (not the automation guides) | No new files |
+| Existing pages directly in `docs/` (not the automation guides) | Added lines only, no HTML comments; no new files |
 
-Everything else needs a human, including `src/Client`, `src/Http`, `src/Credentials`, `src/Version.php`, public interfaces, any change to an existing test, deletions, renames, symlinks and executable files. So a removed upstream schema (a deleted model class) is never auto-merged.
+Everything else needs a human, including `src/Api`, `src/Client`, `src/Http`, `src/Credentials`, `src/Version.php`, so a sync that adds an endpoint or parameter is never merged unattended. The same goes for any change to an existing test, deletions, renames, symlinks and executable files. So a removed upstream schema (a deleted model class) is never auto-merged.
 
 Run it by hand:
 
@@ -39,7 +39,7 @@ php tools/check-automerge-scope.php --base origin/main --head HEAD --upstream-re
 
 Exit code `0` is in scope, `1` needs a human, `2` means the check could not run.
 
-The gate limits **which** files change and rejects some obvious tricks. It does not prove the new code is correct or harmless; that is what the tests and reviews are for. In particular `OpenFgaApi.php` builds every API request, so only the reviews protect what changes inside it. The content checks on PHP (suppressions, skips, `exit`) match text and tokens, and deliberately obfuscated code can get past them.
+The gate limits **which** files change and rejects some obvious tricks. It does not prove the new code is correct or harmless; that is what the tests and reviews are for. **A new test file is arbitrary code.** The gate checks its shape (one class, plain imports), not what its methods do. They run on the maintainer's machine and in CI, and can read the environment and files, use the network, start processes, and change global state that affects other tests. Only the reviews guard against that. Added documentation lines can likewise say anything, such as a wrong install command. The content checks on PHP (suppressions, skips, `exit`) match text and tokens, and deliberately obfuscated code can get past them.
 
 ## Set up the weekly task
 
@@ -70,12 +70,16 @@ Then use **Run now** once, watch it, and approve only the permissions you are co
 - The `main` ruleset: changes arrive by pull request, squash only, linear history, no force push or deletion, the `gate` check from CI must pass on an up-to-date branch, and an approving code-owner review is required (as read on 2026-12-05; check the current settings).
 - `--match-head-commit` rejects the merge request if the head has already moved when it is made.
 
-**Partly enforced:** `.github/workflows/automation-guard.yml` re-runs the scope gate and the spec comparison for branches starting with `feat/openfga-api-sync-`, using the gate from the base commit and executing nothing from the pull request. But:
+**Not a control:** `.github/workflows/automation-guard.yml` re-runs the scope gate and the spec comparison for branches starting with `feat/openfga-api-sync-`, and for any pull request with auto-merge enabled, using the gate script from the base commit.
 
-- It blocks a merge only if you add `automation-guard` to the ruleset's required checks. The run refuses to enable auto-merge unless it passed, which is a local promise.
-- GitHub takes the workflow file itself from the pull request, so a pull request that edits the workflow can change what the check does. The gate rejects such an edit locally; code-owner review is the server-side control.
-- Other branch names are not checked.
-- Once required, a sync pull request that legitimately needs out-of-scope changes stays red. Review it and reopen it from a branch with a different name.
+**This guard is not tamper-proof.** GitHub takes the workflow file from the pull request's merge ref, so a pull request can edit it and make the check pass. Unattended auto-merge therefore relies on the local gate until the repository owner chooses a server-side control, such as required code-owner review for `.github/` or a required workflow defined outside the repository. Also:
+
+- It is not a required check. As long as it is not, it cannot block a merge, and an armed auto-merge does not wait for it. The run waits for it before enabling auto-merge, which is a local promise.
+- Because it also runs whenever auto-merge is enabled, it fails on any ordinary pull request (for example a dependency update) that has auto-merge on. If you make it required, such pull requests must be merged by hand.
+- Other pull requests are not checked.
+- Once required, a sync pull request that legitimately needs out-of-scope changes stays red. Review it and reopen it from a branch with a different name, without auto-merge.
+
+The run also leaves the pull request for a human if anything under `.github/` differs from `main`.
 
 **Only the local agent promises** these. They are instructions, not controls:
 
@@ -95,6 +99,6 @@ The task runs as you. Any process in it, including a subagent, a test written du
 
 - Runs only while the desktop app is open and the computer is awake. After a missed time, the app starts one catch-up run for the most recent miss in the last seven days.
 - Without Docker, or if a requested model is unavailable, the pull request is left open.
-- **Auto-merge does not complete with the current ruleset.** It requires an approval, and GitHub does not let the author approve their own pull request, so a pull request opened with the `curentis` token needs another eligible code owner. For unattended merging the owner has to relax the ruleset (required approvals, code-owner review and last-push approval) and allow auto-merge in the repository settings. This affects every pull request, not only these. The automation never changes it; decide deliberately, and add `automation-guard` to the required checks if you do.
+- **Auto-merge does not complete with the current ruleset.** It requires an approval, and GitHub does not let the author approve their own pull request, so a pull request opened with the `curentis` token needs another eligible code owner. For unattended merging the owner has to relax the ruleset (required approvals, code-owner review and last-push approval) and allow auto-merge in the repository settings. This affects every pull request, not only these. The automation never changes it. Decide deliberately: with approvals relaxed, the server-side checks left are CI's `gate` and, if you require it, `automation-guard`, and a pull request can edit the workflows behind both.
 - Auto-merge stays armed if someone with write access pushes to the branch afterwards. With approvals relaxed, such a commit could merge once checks pass, without the agent reviews. Disable auto-merge before pushing to a sync branch.
 - Two model reviews are not a human review.
