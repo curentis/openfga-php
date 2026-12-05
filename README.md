@@ -19,7 +19,7 @@ Any [PSR-18](https://www.php-fig.org/psr/psr-18/) HTTP client works (Guzzle, Sym
 | Component | Version |
 |-----------|---------|
 | PHP | **8.3**, **8.4**, or **8.5** ([SUPPORTED_RUNTIMES.md](SUPPORTED_RUNTIMES.md)) |
-| OpenFGA server | **v1.10.0+** (integration tests also run against v1.21.0) |
+| OpenFGA server | **v1.10.0+** (integration tests also run against v1.23.0) |
 
 ## Quickstart
 
