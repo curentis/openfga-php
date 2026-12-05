@@ -9,6 +9,6 @@
 
 ## Reporting a vulnerability
 
-Do not open public issues for security problems. When the GitHub repo exists, use
+Do not open public issues for security problems. Use
 [Private Vulnerability Reporting](https://github.com/curentis/openfga-php/security/advisories/new)
-or email **&lt;SECURITY_EMAIL&gt;** (replace before public launch).
+or email [reach.ishantripathi@gmail.com](mailto:reach.ishantripathi@gmail.com).
