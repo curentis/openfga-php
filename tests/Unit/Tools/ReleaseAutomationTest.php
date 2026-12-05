@@ -90,6 +90,9 @@ final class ReleaseAutomationTest extends TestCase
         yield 'source' => ['src/Client.php', "<?php // new\n", 'unreleased changes'];
         yield 'new source file' => ['src/Added.php', "<?php\n", 'unreleased changes'];
         yield 'requirements' => ['composer.json', "{\"require\":{}}\n", 'unreleased changes'];
+        yield 'license' => ['LICENSE', "terms\n", 'unreleased changes'];
+        yield 'notice' => ['NOTICE', "notice\n", 'unreleased changes'];
+        yield 'package contents' => ['.gitattributes', "/x export-ignore\n", 'unreleased changes'];
         yield 'version file' => ['src/Version.php', self::versionFile('1.0.0') . "// x\n", 'unreleased changes'];
         yield 'changelog entry' => [
             'CHANGELOG.md',

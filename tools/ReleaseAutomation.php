@@ -16,8 +16,8 @@ final class ReleaseAutomation
 
     private const CHANGELOG_FILE = 'CHANGELOG.md';
 
-    /** Paths that decide what applications installing the package receive. */
-    private const PACKAGE_INPUTS = ['src', 'composer.json'];
+    /** A change to any of these since the last release needs a person to choose the version. */
+    private const PACKAGE_INPUTS = ['src', 'composer.json', 'LICENSE', 'NOTICE', '.gitattributes'];
 
     private const SEMVER_TAG = '/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/';
 
