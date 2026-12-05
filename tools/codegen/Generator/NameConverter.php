@@ -19,18 +19,15 @@ final class NameConverter
 
         $parts = explode('.', $name);
 
-        return implode('', array_map(
+        return self::identifier(implode('', array_map(
             static fn(string $part): string => self::toStudlyCase($part),
             $parts,
-        ));
+        )), $schemaName);
     }
 
     public static function jsonPropertyToPhp(string $jsonName): string
     {
-        if ($jsonName === '') {
-            return $jsonName;
-        }
-
+        $specName = $jsonName;
         if (str_starts_with($jsonName, '@')) {
             $jsonName = 'at_' . substr($jsonName, 1);
         }
@@ -41,10 +38,10 @@ final class NameConverter
 
         $parts = explode('_', $jsonName);
 
-        return $parts[0] . implode('', array_map(
+        return self::identifier($parts[0] . implode('', array_map(
             static fn(string $p): string => ucfirst($p),
             array_slice($parts, 1),
-        ));
+        )), $specName);
     }
 
     public static function phpPropertyToJson(string $phpName): string
@@ -54,6 +51,18 @@ final class NameConverter
         }
 
         return strtolower(preg_replace('/([a-z])([A-Z])/', '$1_$2', $phpName) ?? $phpName);
+    }
+
+    /**
+     * Spec names are written into generated source unquoted, so nothing but an identifier may pass.
+     */
+    private static function identifier(string $phpName, string $specName): string
+    {
+        if (preg_match('/\A[A-Za-z_][A-Za-z0-9_]*+\z/', $phpName) !== 1) {
+            throw new \RuntimeException(sprintf('Spec name is not usable as a PHP identifier: %s', var_export($specName, true)));
+        }
+
+        return $phpName;
     }
 
     private static function toStudlyCase(string $value): string
