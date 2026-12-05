@@ -54,22 +54,28 @@ jobs:
                   and .head.repo.full_name == \"${GITHUB_REPOSITORY}\"
                   and .user.login == \"${RELEASE_BOT}\"
                   and .user.type == \"Bot\")
-            ] | length"
+              | .number
+            ][]"
           # The commit-to-pull-request link can lag just after a merge.
-          found=0
+          number=""
           for attempt in 1 2 3; do
-            found="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq "$filter")"
-            [[ "$found" != "0" || "$attempt" -eq 3 ]] && break
+            number="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq "$filter")"
+            [[ -n "$number" || "$attempt" -eq 3 ]] && break
             sleep 20
           done
-          if [[ "$found" != "1" ]]; then
+          if [[ ! "$number" =~ ^[0-9]+$ ]]; then
+            # A manual release preparation does not touch composer.lock, so it never gets here.
             if ! git diff --quiet "${GITHUB_SHA}^" "$GITHUB_SHA" -- src/Version.php; then
-              echo "::warning::Version changed but this is not a recognised automated merge, so no tag was created."
+              echo "::error::src/Version.php changed with composer.lock outside the automated pull request, so no tag was created. For a manual release, see .agents/skills/release."
+              exit 1
             fi
             echo "::notice::Not an automated dependency merge; nothing to release."
             exit 0
           fi
-          echo "automated=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "automated=true"
+            echo "number=$number"
+          } >> "$GITHUB_OUTPUT"
 
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         if: steps.origin.outputs.automated == 'true'
@@ -97,6 +103,24 @@ jobs:
           fi
           [[ "$status" -eq 0 ]] || exit "$status"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # A speed bump, not a guarantee: commit metadata can be forged by anyone who can push
+      # to the update branch. Restricting that branch is the control (docs/automation.md).
+      - name: Require a single commit by the release bot
+        if: steps.release.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ steps.origin.outputs.number }}
+        run: |
+          set -euo pipefail
+          filter="length == 1
+            and .[0].author.login == \"${RELEASE_BOT}\"
+            and .[0].committer.login == \"${RELEASE_BOT}\""
+          only_bot="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${NUMBER}/commits" --jq "$filter")"
+          if [[ "$only_bot" != "true" ]]; then
+            echo "::error::Pull request ${NUMBER} is not exactly one commit by ${RELEASE_BOT}; not releasing."
+            exit 1
+          fi
 
       - name: Run the release check
         if: steps.release.outputs.tag != ''
@@ -151,6 +175,14 @@ jobs:
           fi
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Unexpected tag name; not releasing."
+            exit 1
+          fi
+          # Read as data through the API: this job checks out and runs no repository code.
+          version="$(gh api "repos/${GITHUB_REPOSITORY}/contents/src/Version.php?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw+json" \
+            | sed -nE "s/^[[:space:]]*public const string VERSION = '([0-9]+\.[0-9]+\.[0-9]+)';\$/\1/p")"
+          if [[ "$version" != "${TAG#v}" ]]; then
+            echo "::error::src/Version.php at ${GITHUB_SHA} does not match ${TAG}; not releasing."
             exit 1
           fi
           gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${TAG}" -f "sha=${GITHUB_SHA}" --silent

@@ -53,7 +53,6 @@ final class ReleaseWorkflowsTest extends TestCase
         self::assertStringContainsString('php "$trusted/release-automation.php" verify-merge "$GITHUB_SHA"', $verify);
         self::assertStringNotContainsString('php tools/release-automation.php', $verify);
         self::assertStringContainsString('php tools/check-release.php', $verify);
-        self::assertStringContainsString('::warning::', $verify);
         self::assertStringContainsString('-f "sha=${GITHUB_SHA}"', $this->job('tag-release.yml', 'tag'));
     }
 
