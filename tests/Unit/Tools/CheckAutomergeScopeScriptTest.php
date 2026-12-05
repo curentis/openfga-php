@@ -35,8 +35,8 @@ final class CheckAutomergeScopeScriptTest extends TestCase
 
     public function testAllowedChangePasses(): void
     {
-        $base = $this->commit('repo', ['src/Api/OpenFgaApi.php' => "<?php\n"]);
-        $head = $this->commit('repo', ['src/Api/OpenFgaApi.php' => "<?php\n// more\n"]);
+        $base = $this->commit('repo', ['src/Model/OpenFgaApi.php' => "<?php\n"]);
+        $head = $this->commit('repo', ['src/Model/OpenFgaApi.php' => "<?php\n// more\n"]);
 
         [$code, $output] = $this->gate($base, $head);
 
@@ -70,14 +70,14 @@ final class CheckAutomergeScopeScriptTest extends TestCase
     public function testSymlinkFails(): void
     {
         $base = $this->commit('repo', ['README.md' => "x\n"]);
-        mkdir($this->work . '/repo/src/Api', 0o700, true);
-        symlink('../../composer.json', $this->work . '/repo/src/Api/Link.php');
+        mkdir($this->work . '/repo/src/Model', 0o700, true);
+        symlink('../../composer.json', $this->work . '/repo/src/Model/Link.php');
         $head = $this->commit('repo', []);
 
         [$code, $output] = $this->gate($base, $head);
 
         self::assertSame(1, $code, $output);
-        self::assertStringContainsString('src/Api/Link.php', $output);
+        self::assertStringContainsString('src/Model/Link.php', $output);
     }
 
     public function testBaseMustBeAnAncestorOfHead(): void
@@ -85,7 +85,7 @@ final class CheckAutomergeScopeScriptTest extends TestCase
         $root = $this->commit('repo', ['README.md' => "x\n"]);
         $base = $this->commit('repo', ['README.md' => "main moved\n"]);
         $this->git('repo', 'switch', '--quiet', '--create', 'topic', $root);
-        $head = $this->commit('repo', ['src/Api/A.php' => "<?php\n"]);
+        $head = $this->commit('repo', ['src/Model/A.php' => "<?php\n"]);
 
         [$code, $output] = $this->gate($base, $head);
 
@@ -168,7 +168,7 @@ final class CheckAutomergeScopeScriptTest extends TestCase
     {
         [$old] = $this->upstreamPins();
         $base = $this->commit('repo', ['spec/openapi.json' => "{\"edited\":true}\n", 'spec/SOURCE' => $this->pin($old)]);
-        $head = $this->commit('repo', ['src/Api/A.php' => "<?php\n"]);
+        $head = $this->commit('repo', ['src/Model/A.php' => "<?php\n"]);
 
         self::assertSame(1, $this->gate($base, $head, true)[0]);
     }

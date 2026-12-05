@@ -139,7 +139,7 @@ final class AutomergeScopePolicy
         }
         if (preg_match('#\Adocs/[a-z0-9-]+\.md\z#', $path) === 1) {
             // New files here could be agent instruction files, which later sessions would load.
-            return $change['status'] === 'M' ? null : 'only existing documentation pages may change';
+            return $change['status'] === 'M' ? $this->rejectDocs($old, $new) : 'only existing documentation pages may change';
         }
         if ($path === 'spec/SOURCE') {
             return preg_match('#\Aopenfga/api@[0-9a-f]{40}\n?\z#', $new) === 1
@@ -152,11 +152,6 @@ final class AutomergeScopePolicy
         if ($path === 'tools/codegen/schemas.php') {
             // codegen require()s this file, so it may only ever return a list of schema names.
             return preg_match(self::SCHEMAS_PATTERN, $new) === 1 ? null : 'may only return a list of schema names';
-        }
-        // OpenFgaApi sits on the request path: only the reviews guard what changes inside it.
-        // The interface is left out because changing it breaks implementers.
-        if ($path === 'src/Api/OpenFgaApi.php' && $change['status'] === 'M') {
-            return $this->rejectCode($old, $new);
         }
         // Flat only: codegen:check does not look into subdirectories of src/Model.
         if (preg_match('#\Asrc/Model/[A-Za-z0-9_]+\.php\z#', $path) === 1) {
@@ -241,6 +236,7 @@ final class AutomergeScopePolicy
         $name = '[A-Za-z0-9_\\\\]++';
         $pattern = '~\Adeclare \( strict_types = 1 \) ; namespace ' . preg_quote($namespace, '~') . ' ; '
             . '(?<imports>(?:use ' . $name . ' ; )*+)'
+            . '(?:#\[ (?:\\\\?PHPUnit\\\\Framework\\\\Attributes\\\\)?CoversClass \( ' . $name . ' :: class \) \] )*+'
             . 'final class ' . preg_quote($class, '~')
             . '(?: extends ' . $name . ')?+(?: implements ' . $name . '(?: , ' . $name . ')*+)?+ \{ \}\z~';
         if (preg_match($pattern, implode(' ', $outline), $match) !== 1) {
@@ -258,6 +254,38 @@ final class AutomergeScopePolicy
         return true;
     }
 
+    private function rejectDocs(string $old, string $new): ?string
+    {
+        $added = $this->addedLines(explode("\n", $old), explode("\n", $new));
+        if ($added === null) {
+            return 'existing documentation may only gain lines';
+        }
+
+        return preg_match('/<!--|\r/', implode("\n", $added)) === 1 ? 'adds an HTML comment or a carriage return' : null;
+    }
+
+    /**
+     * @param list<string> $old
+     * @param list<string> $new
+     *
+     * @return list<string>|null the inserted lines, or null if any old line was changed, moved or removed
+     */
+    private function addedLines(array $old, array $new): ?array
+    {
+        $added = [];
+        $next = 0;
+        foreach ($new as $line) {
+            if ($next < count($old) && $line === $old[$next]) {
+                ++$next;
+
+                continue;
+            }
+            $added[] = $line;
+        }
+
+        return $next === count($old) ? $added : null;
+    }
+
     /**
      * Only new lines under "## [Unreleased]", none of which can open a release section.
      */
@@ -272,20 +300,17 @@ final class AutomergeScopePolicy
             return 'only the [Unreleased] section may change';
         }
 
-        $remaining = $before[1];
-        $next = 0;
-        foreach ($after[1] as $line) {
-            if ($next < count($remaining) && $line === $remaining[$next]) {
-                ++$next;
-
-                continue;
-            }
+        $added = $this->addedLines($before[1], $after[1]);
+        if ($added === null) {
+            return 'existing entries must not be changed or removed';
+        }
+        foreach ($added as $line) {
             if (preg_match('/\A {0,3}(#{1,2}(?!#)|=+\s*\z|-+\s*\z|\[[^\]]*\]:)|##\s*+\[|#\s*+\[?v?\d+\.\d+|<!--|<h[1-6]|\r/i', $line) === 1) {
                 return 'adds a heading, link definition or HTML comment';
             }
         }
 
-        return $next === count($remaining) ? null : 'existing entries must not be changed or removed';
+        return null;
     }
 
     /**

@@ -48,7 +48,6 @@ final class AutomergeScopePolicyTest extends TestCase
     /** @return iterable<string, array{string}> */
     public static function allowedModifications(): iterable
     {
-        yield 'api' => ['src/Api/OpenFgaApi.php'];
         yield 'model' => ['src/Model/Store.php'];
         yield 'docs' => ['docs/client-operations.md'];
     }
@@ -63,6 +62,7 @@ final class AutomergeScopePolicyTest extends TestCase
         yield 'client' => ['src/Client/OpenFgaClient.php'];
         yield 'exception' => ['src/Exception/FgaException.php'];
         yield 'observability' => ['src/Observability/SdkTelemetry.php'];
+        yield 'api' => ['src/Api/OpenFgaApi.php'];
         yield 'transport decorator' => ['src/Api/CallOptionsTransport.php'];
         yield 'public interface' => ['src/Api/OpenFgaApiInterface.php'];
         yield 'other api file' => ['src/Api/Helper.php'];
@@ -112,9 +112,8 @@ final class AutomergeScopePolicyTest extends TestCase
         self::assertNotSame([], $this->check([$this->change('A', $path)]));
     }
 
-    public function testOnlyExistingApiAndDocFilesMayChange(): void
+    public function testOnlyModelsMayBeAddedAndNoNewDocs(): void
     {
-        self::assertNotSame([], $this->check([$this->change('A', 'src/Api/OpenFgaApi.php', new: '<?php ')]));
         self::assertNotSame([], $this->check([$this->change('A', 'docs/new-guide.md')]));
         self::assertSame([], $this->check([$this->change('A', 'src/Model/NewThing.php', new: '<?php ')]));
     }
@@ -181,6 +180,48 @@ final class AutomergeScopePolicyTest extends TestCase
         self::assertSame([], $this->check([$this->change('A', 'tests/Unit/Api/NewThingTest.php', new: $code)]));
     }
 
+    public function testDocsAcceptAddedLines(): void
+    {
+        $old = "# Guide\n\nUse the client.\n";
+        $new = "# Guide\n\nUse the client.\n\n## New field\n\nDetails.\n";
+
+        self::assertSame([], $this->check([$this->change('M', 'docs/production.md', old: $old, new: $new)]));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function docsEditsThatAreNotAdditions(): iterable
+    {
+        yield 'changed line' => ["# Guide\n\nUse another client.\n"];
+        yield 'removed line' => ["# Guide\n"];
+        yield 'reordered' => ["Use the client.\n\n# Guide\n"];
+        yield 'comment hides existing text' => ["# Guide\n<!--\n\nUse the client.\n"];
+        yield 'carriage return' => ["# Guide\n\nUse the client.\nmore\rtext\n"];
+    }
+
+    #[DataProvider('docsEditsThatAreNotAdditions')]
+    public function testDocsRejectAnythingButAdditions(string $new): void
+    {
+        $old = "# Guide\n\nUse the client.\n";
+
+        self::assertNotSame([], $this->check([$this->change('M', 'docs/production.md', old: $old, new: $new)]));
+    }
+
+    // B5
+    public function testNewTestClassMayDeclareWhatItCovers(): void
+    {
+        $head = "<?php\ndeclare(strict_types=1);\nnamespace Curentis\\OpenFga\\Tests\\Unit;\n"
+            . "use Curentis\\OpenFga\\Model\\Store;\nuse Curentis\\OpenFga\\Model\\User;\n"
+            . "use PHPUnit\\Framework\\Attributes\\CoversClass;\nuse PHPUnit\\Framework\\TestCase;\n";
+        $code = $head . "#[CoversClass(Store::class)]\n#[CoversClass(User::class)]\nfinal class NewTest extends TestCase {}\n";
+
+        self::assertSame([], $this->check([$this->change('A', 'tests/Unit/NewTest.php', new: $code)]));
+
+        foreach (['#[Other(Store::class)]', '#[CoversClass(f())]', '#[CoversClass(Store::class), Other]'] as $attribute) {
+            $code = $head . $attribute . "\nfinal class NewTest extends TestCase {}\n";
+            self::assertNotSame([], $this->check([$this->change('A', 'tests/Unit/NewTest.php', new: $code)]), $attribute);
+        }
+    }
+
     public function testEmptyDiffFails(): void
     {
         self::assertNotSame([], $this->check([]));
@@ -189,7 +230,7 @@ final class AutomergeScopePolicyTest extends TestCase
     public function testOneForbiddenFileFailsAnOtherwiseAllowedDiff(): void
     {
         $errors = $this->check([
-            $this->change('M', 'src/Api/OpenFgaApi.php'),
+            $this->change('M', 'src/Model/Store.php'),
             $this->change('M', 'composer.json'),
         ]);
 
@@ -208,8 +249,8 @@ final class AutomergeScopePolicyTest extends TestCase
         foreach (['120000', '160000', '100755'] as $mode) {
             self::assertNotSame([], $this->check([$this->change('A', 'src/Model/NewThing.php', newMode: $mode)]), $mode);
         }
-        self::assertNotSame([], $this->check([$this->change('T', 'src/Api/OpenFgaApi.php', newMode: '120000')]));
-        self::assertNotSame([], $this->check([$this->change('M', 'src/Api/OpenFgaApi.php', oldMode: '120000')]));
+        self::assertNotSame([], $this->check([$this->change('T', 'src/Model/Store.php', newMode: '120000')]));
+        self::assertNotSame([], $this->check([$this->change('M', 'src/Model/Store.php', oldMode: '120000')]));
     }
 
     public function testNewTestFilePasses(): void
@@ -272,7 +313,7 @@ final class AutomergeScopePolicyTest extends TestCase
     public function testSourceCannotGainSuppressionsOrExit(): void
     {
         foreach (['<?php // @psalm-suppress All', '<?php // @codeCoverageIgnoreStart', '<?php exit;'] as $code) {
-            $errors = $this->check([$this->change('M', 'src/Api/OpenFgaApi.php', old: '<?php ', new: $code)]);
+            $errors = $this->check([$this->change('M', 'src/Model/Store.php', old: '<?php ', new: $code)]);
             self::assertNotSame([], $errors, $code);
         }
     }
@@ -281,14 +322,14 @@ final class AutomergeScopePolicyTest extends TestCase
     {
         $old = "<?php\n// @codeCoverageIgnore\n";
 
-        self::assertSame([], $this->check([$this->change('M', 'src/Api/OpenFgaApi.php', old: $old, new: $old . "\$a = 1;\n")]));
+        self::assertSame([], $this->check([$this->change('M', 'src/Model/Store.php', old: $old, new: $old . "\$a = 1;\n")]));
     }
 
     public function testNewFileDifferingOnlyByCaseFails(): void
     {
         $errors = $this->check(
-            [$this->change('A', 'src/Api/openfgaapi.php', new: '<?php ')],
-            ['src/Api/OpenFgaApi.php'],
+            [$this->change('A', 'src/Model/store.php', new: '<?php ')],
+            ['src/Model/Store.php'],
         );
         self::assertNotSame([], $errors);
 
