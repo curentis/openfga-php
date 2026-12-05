@@ -16,7 +16,14 @@ final class AutomergeScopePolicy
     private const EXCLUDED = [
         'docs/automation.md',
         'docs/openfga-api-automation.md',
-        'src/api/calloptionstransport.php',
+    ];
+
+    /** The only PHPUnit imports a new test may have; none of them can skip, group or alias. */
+    private const PHPUNIT_IMPORTS = [
+        'PHPUnit\\Framework\\TestCase',
+        'PHPUnit\\Framework\\Attributes\\CoversClass',
+        'PHPUnit\\Framework\\Attributes\\DataProvider',
+        'PHPUnit\\Framework\\Attributes\\TestWith',
     ];
 
     private const EXCLUDED_PREFIXES = [
@@ -40,6 +47,7 @@ final class AutomergeScopePolicy
         '/@(group|requires|doesNotPerformAssertions)\b/i',
         '/Attributes\\\\(Group\b|Requires|DoesNotPerformAssertions)/i',
         '/#\[\s*(Group\b|Requires|DoesNotPerformAssertions)/i',
+        '/SkippedWith|SkippedTest|IncompleteTest/i',
     ];
 
     /** "/**" must be followed by whitespace: "/**\/" is a whole comment and what follows it is code. */
@@ -126,8 +134,12 @@ final class AutomergeScopePolicy
         $old = $change['old'];
         $new = $change['new'];
 
-        if ($path === 'spec/openapi.json' || preg_match('#\Adocs/.+\.md\z#', $path) === 1) {
+        if ($path === 'spec/openapi.json') {
             return null;
+        }
+        if (preg_match('#\Adocs/[a-z0-9-]+\.md\z#', $path) === 1) {
+            // New files here could be agent instruction files, which later sessions would load.
+            return $change['status'] === 'M' ? null : 'only existing documentation pages may change';
         }
         if ($path === 'spec/SOURCE') {
             return preg_match('#\Aopenfga/api@[0-9a-f]{40}\n?\z#', $new) === 1
@@ -141,7 +153,13 @@ final class AutomergeScopePolicy
             // codegen require()s this file, so it may only ever return a list of schema names.
             return preg_match(self::SCHEMAS_PATTERN, $new) === 1 ? null : 'may only return a list of schema names';
         }
-        if (preg_match('#\Asrc/(Api|Model)/.+\.php\z#', $path) === 1) {
+        // OpenFgaApi sits on the request path: only the reviews guard what changes inside it.
+        // The interface is left out because changing it breaks implementers.
+        if ($path === 'src/Api/OpenFgaApi.php' && $change['status'] === 'M') {
+            return $this->rejectCode($old, $new);
+        }
+        // Flat only: codegen:check does not look into subdirectories of src/Model.
+        if (preg_match('#\Asrc/Model/[A-Za-z0-9_]+\.php\z#', $path) === 1) {
             return $this->rejectCode($old, $new);
         }
         if (preg_match('#\Atests/(Unit|Contract|Integration)/.*Test\.php\z#', $path) === 1) {
@@ -152,6 +170,10 @@ final class AutomergeScopePolicy
                 if (preg_match($pattern, $new) === 1) {
                     return 'new tests must not skip, mark incomplete, group or disable assertions';
                 }
+            }
+
+            if (!$this->isSelfContainedTestClass($path, $new)) {
+                return 'a new test must be one final class in the namespace of its path, with plain imports';
             }
 
             return $this->rejectCode($old, $new);
@@ -178,12 +200,61 @@ final class AutomergeScopePolicy
     {
         $count = 0;
         foreach (\PhpToken::tokenize($code) as $token) {
-            if ($token->is([\T_EXIT, \T_EVAL])) {
+            $qualified = $token->is(\T_NAME_FULLY_QUALIFIED) && in_array(strtolower($token->text), ['\\exit', '\\die'], true);
+            if ($qualified || $token->is([\T_EXIT, \T_EVAL])) {
                 ++$count;
             }
         }
 
         return $count;
+    }
+
+    /**
+     * PHPUnit loads every test file into one process, so code outside the class (functions that shadow
+     * built-ins, other namespaces, top-level statements) could change how existing tests behave.
+     */
+    private function isSelfContainedTestClass(string $path, string $code): bool
+    {
+        $outline = [];
+        $depth = 0;
+        foreach (\PhpToken::tokenize($code) as $index => $token) {
+            if (($index === 0 && $token->is(\T_OPEN_TAG)) || $token->is([\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT])) {
+                continue;
+            }
+            if ($token->is(['{', \T_CURLY_OPEN, \T_DOLLAR_OPEN_CURLY_BRACES])) {
+                if ($depth++ === 0) {
+                    $outline[] = '{';
+                }
+            } elseif ($token->is('}')) {
+                if (--$depth === 0) {
+                    $outline[] = '}';
+                }
+            } elseif ($depth === 0) {
+                $outline[] = $token->text;
+            }
+        }
+
+        $segments = explode('/', substr($path, strlen('tests/'), -strlen('.php')));
+        $class = array_pop($segments);
+        $namespace = implode('\\', ['Curentis', 'OpenFga', 'Tests', ...$segments]);
+        $name = '[A-Za-z0-9_\\\\]++';
+        $pattern = '~\Adeclare \( strict_types = 1 \) ; namespace ' . preg_quote($namespace, '~') . ' ; '
+            . '(?<imports>(?:use ' . $name . ' ; )*+)'
+            . 'final class ' . preg_quote($class, '~')
+            . '(?: extends ' . $name . ')?+(?: implements ' . $name . '(?: , ' . $name . ')*+)?+ \{ \}\z~';
+        if (preg_match($pattern, implode(' ', $outline), $match) !== 1) {
+            return false;
+        }
+
+        preg_match_all('~use (\S++) ;~', $match['imports'], $imports);
+        foreach ($imports[1] as $import) {
+            $isPhpUnit = str_starts_with(strtolower(ltrim($import, '\\')), 'phpunit');
+            if ($isPhpUnit && !in_array($import, self::PHPUNIT_IMPORTS, true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

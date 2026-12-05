@@ -64,6 +64,12 @@ final class AutomergeScopePolicyTest extends TestCase
         yield 'exception' => ['src/Exception/FgaException.php'];
         yield 'observability' => ['src/Observability/SdkTelemetry.php'];
         yield 'transport decorator' => ['src/Api/CallOptionsTransport.php'];
+        yield 'public interface' => ['src/Api/OpenFgaApiInterface.php'];
+        yield 'other api file' => ['src/Api/Helper.php'];
+        yield 'nested model' => ['src/Model/Sub/Extra.php'];
+        yield 'nested doc' => ['docs/sub/guide.md'];
+        yield 'agent instructions in docs' => ['docs/CLAUDE.md'];
+        yield 'agent instructions in docs, other' => ['docs/AGENTS.md'];
         yield 'non-php in src' => ['src/Api/data.json'];
         yield 'composer.json' => ['composer.json'];
         yield 'composer.lock' => ['composer.lock'];
@@ -106,6 +112,74 @@ final class AutomergeScopePolicyTest extends TestCase
         self::assertNotSame([], $this->check([$this->change('A', $path)]));
     }
 
+    public function testOnlyExistingApiAndDocFilesMayChange(): void
+    {
+        self::assertNotSame([], $this->check([$this->change('A', 'src/Api/OpenFgaApi.php', new: '<?php ')]));
+        self::assertNotSame([], $this->check([$this->change('A', 'docs/new-guide.md')]));
+        self::assertSame([], $this->check([$this->change('A', 'src/Model/NewThing.php', new: '<?php ')]));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function selfContainedViolations(): iterable
+    {
+        $head = "<?php\ndeclare(strict_types=1);\nnamespace Curentis\\OpenFga\\Tests\\Unit;\n";
+        $class = "final class NewTest extends \\PHPUnit\\Framework\\TestCase {}\n";
+        $body = static fn(string $code): string => str_replace('{}', '{ function t(): void { ' . $code . ' } }', $class);
+
+        yield 'other namespace' => [str_replace('Tests\\Unit', 'Http', $head) . $class];
+        yield 'namespace block' => [$head . "namespace Curentis\\OpenFga\\Http { function f() {} }\n" . $class];
+        yield 'top level function' => [$head . "function file_get_contents() {}\n" . $class];
+        yield 'top level statement' => [$head . "putenv('A=1');\n" . $class];
+        yield 'second class' => [$head . $class . "class Other {}\n"];
+        yield 'statement after class' => [$head . $class . "putenv('A=1');\n"];
+        yield 'closing tag' => [$head . $class . "?>\ntext\n"];
+        yield 'other class name' => [$head . str_replace('NewTest', 'OtherTest', $class)];
+        yield 'aliased attributes' => [$head . "use PHPUnit\\Framework\\Attributes as A;\n" . $class];
+        yield 'aliased framework' => [$head . "use PHPUnit\\Framework as F;\n" . $class];
+        yield 'imported skip exception' => [$head . "use PHPUnit\\Framework\\SkippedWithMessageException;\n" . $class];
+        yield 'thrown skip exception' => [$head . $body('throw new \\PHPUnit\\Framework\\SkippedWithMessageException();')];
+        yield 'qualified exit' => [$head . $body('\\exit(0);')];
+    }
+
+    #[DataProvider('selfContainedViolations')]
+    public function testNewTestFileMustBeASingleSelfContainedTestClass(string $code): void
+    {
+        self::assertNotSame([], $this->check([$this->change('A', 'tests/Unit/NewTest.php', new: $code)]));
+    }
+
+    public function testOrdinaryNewTestClassPasses(): void
+    {
+        $code = <<<'PHP'
+            <?php
+
+            declare(strict_types=1);
+
+            namespace Curentis\OpenFga\Tests\Unit\Api;
+
+            use Curentis\OpenFga\Model\Store;
+            use PHPUnit\Framework\Attributes\DataProvider;
+            use PHPUnit\Framework\TestCase;
+
+            /** Docblock. */
+            final class NewThingTest extends TestCase
+            {
+                public static function rows(): array
+                {
+                    return [["x"]];
+                }
+
+                #[DataProvider('rows')]
+                public function testThing(string $a): void
+                {
+                    self::assertSame($a, "{$a}");
+                }
+            }
+
+            PHP;
+
+        self::assertSame([], $this->check([$this->change('A', 'tests/Unit/Api/NewThingTest.php', new: $code)]));
+    }
+
     public function testEmptyDiffFails(): void
     {
         self::assertNotSame([], $this->check([]));
@@ -131,7 +205,7 @@ final class AutomergeScopePolicyTest extends TestCase
     public function testSymlinkSubmoduleAndExecutableFail(): void
     {
         foreach (['120000', '160000', '100755'] as $mode) {
-            self::assertNotSame([], $this->check([$this->change('A', 'src/Api/New.php', newMode: $mode)]), $mode);
+            self::assertNotSame([], $this->check([$this->change('A', 'src/Model/NewThing.php', newMode: $mode)]), $mode);
         }
         self::assertNotSame([], $this->check([$this->change('T', 'src/Api/OpenFgaApi.php', newMode: '120000')]));
         self::assertNotSame([], $this->check([$this->change('M', 'src/Api/OpenFgaApi.php', oldMode: '120000')]));
@@ -140,7 +214,7 @@ final class AutomergeScopePolicyTest extends TestCase
     public function testNewTestFilePasses(): void
     {
         foreach (['tests/Unit/Api/NewThingTest.php', 'tests/Contract/NewTest.php', 'tests/Integration/NewTest.php'] as $path) {
-            self::assertSame([], $this->check([$this->change('A', $path, new: "<?php\n")]), $path);
+            self::assertSame([], $this->check([$this->change('A', $path, new: $this->testClass($path))]), $path);
         }
     }
 
@@ -296,6 +370,15 @@ final class AutomergeScopePolicyTest extends TestCase
             $this->change('M', 'CHANGELOG.md', old: $changelog, new: $added),
             $this->change('M', 'tools/codegen/schemas.php', new: $schemas),
         ]));
+    }
+
+    private function testClass(string $path): string
+    {
+        $parts = explode('/', substr($path, strlen('tests/'), -strlen('.php')));
+        $class = array_pop($parts);
+
+        return "<?php\n\ndeclare(strict_types=1);\n\nnamespace Curentis\\OpenFga\\Tests\\" . implode('\\', $parts) . ";\n\n"
+            . "final class {$class} extends \\PHPUnit\\Framework\\TestCase {}\n";
     }
 
     /**
