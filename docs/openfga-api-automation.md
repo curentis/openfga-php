@@ -20,7 +20,7 @@ A newer server release without a spec change is only reported. Updating compose,
 The run does not merge. The reasons:
 
 - every precondition, including the scope gate, would be run and judged by the local agent, using your credentials. Nothing on GitHub would stop a merge the checks did not support;
-- `automation-guard` can be edited by the pull request it checks, and code-owner review is not currently effective (see below);
+- `automation-guard` can be edited by the pull request it checks, and no code-owner review is enforced (see below);
 - nothing verifies that regenerated models stay backward compatible.
 
 Enabling it would need all of these first, plus a ruleset that lets the pull request merge:
@@ -94,9 +94,9 @@ Then use **Run now** once, watch it, and approve only the permissions you are co
 
 **GitHub enforces** these, whatever the agent does with a non-admin identity:
 
-- The `main` ruleset (as read on 2026-12-05; check the current settings): changes arrive by pull request, squash only, linear history, no force push or deletion, the `gate` check from CI must pass on an up-to-date branch, and one approval is required, including approval of the last push.
+- The `main` ruleset (as read on 2026-12-05; check the current settings): changes arrive by pull request, squash only, linear history, no force push or deletion, and the `gate` check from CI must pass on an up-to-date branch. An admin login can change the ruleset.
 
-**Code-owner review is switched on but not currently effective.** `.github/CODEOWNERS` names `@curentis/openfga-php-maintainers`, but `curentis` is a user account, which cannot have teams. That team does not exist, so no code owner is assigned, also not for `.github/` or `tools/`. To fix it, name accounts with write access there, or move the repository to an organization that has the team.
+**No approval or code-owner review is required.** The required approval count is 0, and `.github/CODEOWNERS` assigns no owner (see [CODEOWNERS](automation.md#6-codeowners)). Any pull request, including the task's own, can be merged with the `curentis` login once `gate` passes.
 
 **Not a control:** `.github/workflows/automation-guard.yml` re-runs the scope gate and the spec comparison for branches starting with `feat/openfga-api-sync-`, and for any pull request with auto-merge enabled, using the gate script from the base commit. The release App's own dependency update (`chore/auto-dependency-update`, same repository, opened by `curentis-release-bot[bot]`, with the event that started the run also coming from it) is skipped: it changes files this gate does not allow. If a person edits, reopens or updates that pull request, the guard runs and fails.
 
@@ -104,7 +104,7 @@ Then use **Run now** once, watch it, and approve only the permissions you are co
 
 - It is not a required check, so it cannot block a merge, and an armed auto-merge does not wait for it.
 - It fails on a sync pull request that is out of scope. That is expected, and the report says so.
-- Because it also runs whenever auto-merge is enabled, it fails on any ordinary pull request (for example a dependency update) that has auto-merge on.
+- Because it also runs whenever auto-merge is enabled, it fails on any other pull request with auto-merge on that is out of scope (for example a Dependabot update). The release App's own dependency update is skipped, as above.
 - Other pull requests are not checked.
 - If you make it required: the earlier run that did nothing (before auto-merge was enabled) already reported success for that commit, so enabling auto-merge can merge before the new run reports. Out-of-scope sync pull requests would stay red; reopen them from a branch with a different name, without auto-merge.
 
@@ -127,5 +127,5 @@ The task runs as you. Any process in it, including a subagent, a test written du
 
 - Runs only while the desktop app is open and the computer is awake. After a missed time, the app starts one catch-up run for the most recent miss in the last seven days.
 - Without Docker the integration tests are reported as not run, and if a requested model is unavailable there is no approval.
-- Merging needs an approval, and GitHub does not let the author approve their own pull request. A pull request opened with the `curentis` token therefore needs another account with write access to approve it. The automation never changes the ruleset.
+- GitHub requires no approval to merge, so reading the pull request before merging is up to you. The automation never changes the ruleset.
 - Two model reviews are not a human review.
