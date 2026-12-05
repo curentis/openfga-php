@@ -40,7 +40,8 @@ Never move, delete or reuse a published tag. Publish a new patch instead.
 | Warning "No version bump" | Unreleased changes. Release manually when ready. |
 | Pull request does not merge | Approval or a required check missing, or `main` moved ahead. |
 | "Automated release declined" | The merged commit is not a clean patch release. The log gives the reason. Release manually. |
-| Prepared version merged but not tagged | Fix the cause, then re-run the failed `Automated Release Tag` run, or do steps 3 to 6. |
+| Prepared version merged but not tagged, only because the run failed (setup, network) | Fix the cause and re-run the `Automated Release Tag` run. |
+| Prepared version merged but the run declined | Do not tag it as it is: the generated changelog says the code is unchanged. Do all the manual steps, rewriting that section to describe everything since the last tag. |
 | Release workflow says the commit is not on `main` | The tag points at the wrong commit. Tell the maintainer. |
 
 To reproduce the tag decision locally, with `main` and tags up to date:

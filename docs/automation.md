@@ -35,7 +35,7 @@ All of these, otherwise no tag is created:
 - `src/` and `composer.json` did not change between the latest tag and the commit before the merge, so work that landed while the pull request was open does not ship as a patch.
 - `tools/check-release.php` passes.
 
-The tag always points at the verified commit, even if `main` has moved on.
+The tag always points at the verified commit, even if `main` has moved on. The verifier is run from the parent commit, so the merge being checked cannot change it.
 
 ## Security model
 
@@ -77,6 +77,8 @@ Create two **tag rulesets** for `refs/tags/v*`:
 | Tag immutability | Restrict updates, restrict deletions | Nobody |
 
 Two rulesets are needed because a bypass actor bypasses every rule in its ruleset.
+
+Also create a **branch ruleset** for `chore/auto-dependency-update` that restricts creations and updates, with only the release App on the bypass list. The tag workflow identifies the pull request by its author and branch, not by who pushed each commit, and a workflow file changed on that branch takes effect when it merges. Do this before choosing option B below.
 
 ### 4. Auto-merge
 
