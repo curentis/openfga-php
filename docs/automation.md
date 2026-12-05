@@ -41,7 +41,7 @@ The tag always points at the verified commit, even if `main` has moved on. The v
 
 The one-commit rule applies when there is a tag to create. Do not use **Update branch** or push fixes to the weekly pull request: that adds a commit, and the run fails instead of tagging. Run **Weekly Dependency Update** again to rebuild it.
 
-The commit rule is only a second check, because commit author and committer can be forged by anyone able to push to the branch. [Restricting the update branch](#3-tag-rules) is the stronger control.
+The commit rule is only a second check, because commit author and committer can be forged by anyone able to push to the branch. [Restricting the update branch](#3-tag-rules-optional) would be the stronger control; it is not set up.
 
 If `src/Version.php` and `composer.lock` change in a merge that is not recognised as the bot's pull request, the run fails and creates no tag.
 
@@ -58,7 +58,7 @@ Files pass between jobs with a SHA-256 manifest whose hash is an output of the j
 
 ## One-time owner setup
 
-Do these in order. Until they are done, the weekly run fails at "Open pull request" and nothing is merged or released.
+Do these in order. Until steps 1, 2 and 4 are done, the weekly run fails and nothing is merged or released. Step 3 is optional hardening.
 
 ### 1. The GitHub App
 
@@ -73,11 +73,13 @@ The App is shared with other repositories, so a leaked private key affects all o
 3. Do not add required reviewers, or the runs will wait for a person.
 4. Add the variable `RELEASE_APP_CLIENT_ID` (the App's client ID) and the secret `RELEASE_APP_PRIVATE_KEY`. Delete the downloaded key file afterwards.
 
-### 3. Tag rules
+### 3. Tag rules (optional)
+
+As of 2026-12-05 none of these rulesets are set up: the maintainer chose to keep only the `main` ruleset.
 
 Anyone who can push a `v*` tag can publish a version. `release.yml` does not run CI: for a tag pushed by hand it checks only that the commit is on `main` and that the version and changelog match. A tag push also runs the workflow file from the tagged commit, so those checks catch mistakes and do not stop someone who can create tags. Package registries such as Packagist read tags directly, whatever the workflow does.
 
-Create two **tag rulesets** for `refs/tags/v*`:
+To close this, create two **tag rulesets** for `refs/tags/v*`:
 
 | Ruleset | Rules | Bypass list |
 |---|---|---|
@@ -86,7 +88,7 @@ Create two **tag rulesets** for `refs/tags/v*`:
 
 Two rulesets are needed because a bypass actor bypasses every rule in its ruleset.
 
-Also create a **branch ruleset** for `chore/auto-dependency-update` that restricts creations and updates, with only the release App on the bypass list. This is the control over what reaches that branch: the tag workflow's commit check relies on metadata that can be forged, and a workflow file changed on the branch takes effect when it merges. Do this before choosing option B below.
+Also create a **branch ruleset** for `chore/auto-dependency-update` that restricts creations and updates, with only the release App on the bypass list. This is the control over what reaches that branch: the tag workflow's commit check relies on metadata that can be forged, and a workflow file changed on the branch takes effect when it merges.
 
 ### 4. Auto-merge
 
@@ -94,27 +96,26 @@ In **Settings → General**, allow squash merging and enable **Allow auto-merge*
 
 ### 5. Branch rules on `main`
 
-Today one ruleset requires one approval, code-owner review, approval of the last push, the `gate` check on an up-to-date branch, and squash merges. With that, auto-merge waits for a person.
+The `default` ruleset, as read on 2026-12-05 (check the current settings):
 
-**Option A: change nothing.** Approve the weekly pull request; auto-merge, tag and release then happen by themselves. This gives up no protection.
+- changes arrive by pull request, squash only, with linear history, no force-push and no deletion;
+- the `gate` check must pass on an up-to-date branch;
+- the number of required approvals is 0;
+- "Require review from Code Owners" is on, but `CODEOWNERS` assigns no owner (below), so **no review is required**;
+- only the release App is on the bypass list. Repository admins are not.
 
-**Option B: split the ruleset** so that only the release App skips approval:
+What follows from this:
 
-| Ruleset | Rules | Bypass list |
-|---|---|---|
-| A: always | Pull request required (0 approvals, squash only), required checks `gate` and `automation-guard` on an up-to-date branch, linear history, no force-push, no deletion | Nobody |
-| B: approvals | 1 approval, code-owner review, approval of the last push, dismiss stale approvals | The release App only, "for pull requests only" |
+- Anyone with write access, and any tool using their login, can merge a pull request once `gate` passes.
+- The weekly dependency pull request has auto-merge on, so it merges, is tagged and is released without a person looking at it.
 
-- `automation-guard` comes from `.github/workflows/automation-guard.yml`, which arrives with pull request #33. Merge that first and add the check as required only after it has reported once, or every pull request will wait for it.
-- **Not verified:** whether GitHub's native auto-merge honours a bypass in ruleset B. Test it with one run. If the pull request still waits for approval, nothing is unsafe; you are back to option A.
-- What it gives up: no person has to look at a change the release App merges. Whoever obtains the App key, or gets code onto `main` that runs in `release-automation`, can merge and tag anything that passes the required checks. Those checks run from the pull request's own branch.
-- Add other bot Apps to the bypass list only if their pull requests should also merge unreviewed.
-
-Setting required approvals to 0 for everyone is not recommended: it removes the review requirement for every author, not only the bot.
+The release App's bypass covers the whole ruleset. Whoever obtains the App key, or gets code onto `main` that runs in `release-automation`, can push to `main` directly, force-push or delete it, or merge without a passing `gate`.
 
 ### 6. CODEOWNERS
 
-`.github/CODEOWNERS` names `@curentis/openfga-php-maintainers`. That team does not exist (`curentis` is a user account), so GitHub reports an unknown owner and **code-owner review is not enforced**. Replace it with real accounts that have write access, for example `@curentis` plus a second maintainer. Once it is valid, code-owner review applies, and nobody can approve their own pull request.
+`.github/CODEOWNERS` contains only `@curentis`, the same as `cloudfront-signer`. Each line in that file is a path pattern followed by owners, so this line is a pattern with no owner: no file has a code owner, no review is requested and none is enforced. This is deliberate, so that the maintainer, who is the only account with write access, can merge their own pull requests.
+
+To enforce review later, use `* @curentis` plus a second account with write access: GitHub does not let authors approve their own pull request. Also turn on dismissal of stale approvals at the same time. Without it, one approval of the weekly pull request would also cover later rebuilds of it.
 
 ### 7. First run
 

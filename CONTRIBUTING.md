@@ -6,6 +6,9 @@ Thanks for helping! See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 - Discuss non-trivial changes in an issue first.
 - Conventional Commits for PR titles (squash merge).
+- Branch from `main`, named after the work (`fix/…`, `feat/…`, `docs/…`).
+- Commit with a [GitHub no-reply email address](https://docs.github.com/en/account-and-profile/setting-up-and-managing-your-github-user-account/managing-email-preferences/setting-your-commit-email-address).
+- Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 - Apache-2.0 inbound = outbound. No CLA/DCO.
 - Follow [AGENTS.md](AGENTS.md) for agent-assisted work.
 
@@ -23,10 +26,10 @@ composer test:integration
 
 ## Project map
 
-- `src/` — SDK (`Version` today; `Client`, `Http`, `Model` in later phases).
+- `src/` — the SDK; `src/Model` is generated.
 - `tests/` — unit, contract, integration, architecture suites.
 - `tools/` — codegen, workflow policy, coverage gate.
-- `.github/workflows/` — CI (runs on GitHub when the repo is published).
+- `.github/workflows/` — CI and scheduled maintenance.
 
 ## Making changes
 
