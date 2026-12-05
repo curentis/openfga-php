@@ -48,7 +48,6 @@ final class AutomergeScopePolicyTest extends TestCase
     /** @return iterable<string, array{string}> */
     public static function allowedModifications(): iterable
     {
-        yield 'model' => ['src/Model/Store.php'];
         yield 'docs' => ['docs/client-operations.md'];
     }
 
@@ -91,6 +90,7 @@ final class AutomergeScopePolicyTest extends TestCase
         yield 'automation doc' => ['docs/openfga-api-automation.md'];
         yield 'other automation doc' => ['docs/automation.md'];
         yield 'non-markdown doc' => ['docs/run.php'];
+        yield 'docs index' => ['docs/README.md'];
         yield 'other spec file' => ['spec/extra.json'];
         yield 'nested gitattributes' => ['src/Api/.gitattributes'];
         yield 'traversal' => ['src/Api/../Version.php'];
@@ -116,6 +116,39 @@ final class AutomergeScopePolicyTest extends TestCase
     {
         self::assertNotSame([], $this->check([$this->change('A', 'docs/new-guide.md')]));
         self::assertSame([], $this->check([$this->change('A', 'src/Model/NewThing.php', new: '<?php ')]));
+    }
+
+    public function testExistingModelCannotChange(): void
+    {
+        $old = "<?php\n\nfinal class Store {}\n";
+
+        self::assertNotSame([], $this->check([$this->change('M', 'src/Model/Store.php', old: $old, new: $old . "\n")]));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function unsafeMarkdown(): iterable
+    {
+        yield 'inline link' => ['See [the client](client-operations.md).'];
+        yield 'image' => ['![x](x.png)'];
+        yield 'bare url' => ['Download it from https://example.invalid/ first.'];
+        yield 'other scheme' => ['ftp://example.invalid'];
+        yield 'html' => ['<img src=x onerror=y>'];
+        yield 'autolink' => ['<mailto:a@example.invalid>'];
+        yield 'less than' => ['a < b'];
+        yield 'code span' => ['Run `composer require other/package`.'];
+        yield 'tilde fence' => ['~~~'];
+        yield 'quoted link definition' => ['> [client]: other.md'];
+    }
+
+    #[DataProvider('unsafeMarkdown')]
+    public function testAddedMarkdownCannotLinkEmbedOrShowCode(string $line): void
+    {
+        $guide = "# Guide\n\nUse the client.\n";
+        $docs = $this->check([$this->change('M', 'docs/production.md', old: $guide, new: $guide . $line . "\n")]);
+        $changelog = $this->checkChangelog(str_replace("- Existing entry.\n", "- Existing entry.\n- {$line}\n{$line}\n", self::CHANGELOG));
+
+        self::assertNotSame([], $docs, 'docs');
+        self::assertNotSame([], $changelog, 'changelog');
     }
 
     public function testDocsAcceptAddedLines(): void
@@ -161,7 +194,7 @@ final class AutomergeScopePolicyTest extends TestCase
     public function testOneForbiddenFileFailsAnOtherwiseAllowedDiff(): void
     {
         $errors = $this->check([
-            $this->change('M', 'src/Model/Store.php'),
+            $this->change('A', 'src/Model/NewThing.php', new: '<?php '),
             $this->change('M', 'composer.json'),
         ]);
 
@@ -227,16 +260,9 @@ final class AutomergeScopePolicyTest extends TestCase
     #[DataProvider('forbiddenAdditionsToCode')]
     public function testSourceCannotGainSuppressionsOrExit(string $code): void
     {
-        $errors = $this->check([$this->change('M', 'src/Model/Store.php', old: '<?php ', new: '<?php ' . $code)]);
+        $errors = $this->check([$this->change('A', 'src/Model/NewThing.php', new: '<?php ' . $code)]);
 
         self::assertNotSame([], $errors);
-    }
-
-    public function testExistingSuppressionMayStay(): void
-    {
-        $old = "<?php\n// @codeCoverageIgnore\n";
-
-        self::assertSame([], $this->check([$this->change('M', 'src/Model/Store.php', old: $old, new: $old . "\$a = 1;\n")]));
     }
 
     public function testNewFileDifferingOnlyByCaseFails(): void

@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace Curentis\OpenFga\Tools;
 
 /**
- * Decides whether a diff is small and safe enough to be auto-merged by the OpenFGA API sync.
+ * Decides whether a diff of the OpenFGA API sync is small enough to be a candidate for auto-merge.
+ * Auto-merge is off (docs/openfga-api-automation.md), so today the result is a report.
  *
  * Everything not listed here is rejected, including every change under tests/. This file runs from the base branch's copy, so it must
  * stay free of Composer autoloading and of any dependency outside PHP itself.
@@ -26,6 +27,11 @@ final class AutomergeScopePolicy
         '@codecoverageignore',
         '@infection-ignore',
     ];
+
+    /** Added Markdown may not link out, redefine links, embed HTML, show code or hide text. */
+    private const UNSAFE_MARKDOWN = '/\]\(|\]:|:\/\/|<|`|~~~|\r/';
+
+    private const UNSAFE_MARKDOWN_REASON = 'adds a link, URL, link definition, HTML, code or a carriage return';
 
     /** "/**" must be followed by whitespace: "/**\/" is a whole comment and what follows it is code. */
     private const SCHEMAS_PATTERN = '~\A<\?php\s++declare\(strict_types=1\);\s++'
@@ -127,37 +133,34 @@ final class AutomergeScopePolicy
         }
         // Flat only: codegen:check does not look into subdirectories of src/Model.
         if (preg_match('#\Asrc/Model/[A-Za-z0-9_]+\.php\z#', $path) === 1) {
-            return $this->rejectCode($old, $new);
+            // A changed model can break callers (a property removed or narrowed), which is not judged here.
+            return $change['status'] === 'A' ? $this->rejectCode($new) : 'changes to existing models need a human';
         }
 
         return 'not on the auto-merge allow-list';
     }
 
-    private function rejectCode(string $old, string $new): ?string
+    private function rejectCode(string $code): ?string
     {
         foreach (self::SUPPRESSIONS as $marker) {
-            if (substr_count(strtolower($new), $marker) > substr_count(strtolower($old), $marker)) {
+            if (str_contains(strtolower($code), $marker)) {
                 return 'adds a static analysis, coverage or mutation suppression';
             }
         }
-        if ($this->countExitAndEval($new) > $this->countExitAndEval($old)) {
-            return 'adds exit, die or eval';
-        }
 
-        return null;
+        return $this->usesExitOrEval($code) ? 'adds exit, die or eval' : null;
     }
 
-    private function countExitAndEval(string $code): int
+    private function usesExitOrEval(string $code): bool
     {
-        $count = 0;
         foreach (\PhpToken::tokenize($code) as $token) {
             $qualified = $token->is(\T_NAME_FULLY_QUALIFIED) && in_array(strtolower($token->text), ['\\exit', '\\die'], true);
             if ($qualified || $token->is([\T_EXIT, \T_EVAL])) {
-                ++$count;
+                return true;
             }
         }
 
-        return $count;
+        return false;
     }
 
     private function rejectDocs(string $old, string $new): ?string
@@ -167,11 +170,7 @@ final class AutomergeScopePolicy
             return 'existing documentation may only gain lines';
         }
 
-        // A new link definition or fence can silently change what existing text links to or shows. "]:" is
-        // matched anywhere because definitions can be indented, quoted, or have a label wrapped over lines.
-        return preg_match('/<!--|\r|\]:|```|~~~/', implode("\n", $added)) === 1
-            ? 'adds an HTML comment, carriage return, link definition or code fence'
-            : null;
+        return preg_match(self::UNSAFE_MARKDOWN, implode("\n", $added)) === 1 ? self::UNSAFE_MARKDOWN_REASON : null;
     }
 
     /**
@@ -215,8 +214,11 @@ final class AutomergeScopePolicy
             return 'existing entries must not be changed or removed';
         }
         foreach ($added as $line) {
-            if (preg_match('/\A {0,3}(#{1,2}(?!#)|=+\s*\z|-+\s*\z|\[[^\]]*\]:)|##\s*+\[|#\s*+\[?v?\d+\.\d+|<!--|<h[1-6]|\r/i', $line) === 1) {
-                return 'adds a heading, link definition or HTML comment';
+            if (preg_match(self::UNSAFE_MARKDOWN, $line) === 1) {
+                return self::UNSAFE_MARKDOWN_REASON;
+            }
+            if (preg_match('/\A {0,3}(#{1,2}(?!#)|=+\s*\z|-+\s*\z)|##\s*+\[|#\s*+\[?v?\d+\.\d+/i', $line) === 1) {
+                return 'adds a release or top-level heading';
             }
         }
 

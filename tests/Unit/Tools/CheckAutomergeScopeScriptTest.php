@@ -36,12 +36,13 @@ final class CheckAutomergeScopeScriptTest extends TestCase
     public function testAllowedChangePasses(): void
     {
         $base = $this->commit('repo', ['src/Model/OpenFgaApi.php' => "<?php\n"]);
-        $head = $this->commit('repo', ['src/Model/OpenFgaApi.php' => "<?php\n// more\n"]);
+        $head = $this->commit('repo', ['src/Model/Added.php' => "<?php\n"]);
 
         [$code, $output] = $this->gate($base, $head);
 
+        // The skill requires both of these lines, besides exit code 0.
         self::assertSame(0, $code, $output);
-        self::assertStringContainsString('base=' . $base . ' head=' . $head, $output);
+        self::assertSame("automerge scope: base={$base} head={$head}\nautomerge scope: OK (1 file(s))", $output);
     }
 
     public function testForbiddenFileFails(): void
