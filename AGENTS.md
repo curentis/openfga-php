@@ -49,6 +49,7 @@ Task guides in `.agents/skills/<name>/SKILL.md`. Before a task, read the one who
 | `update-dependencies` | Composer updates and audit findings |
 | `release` | Manual releases and automation failures |
 | `regenerate-models` | `spec/` and `composer codegen` |
+| `openfga-api-sync` | Weekly upstream OpenFGA API review; opens a PR, never merges |
 
 ## PHP versions
 
