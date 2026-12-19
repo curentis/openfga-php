@@ -26,7 +26,7 @@ CI also differs in versions (`.github/workflows/ci.yml`):
 
 - PHP 8.3, 8.4 and 8.5 with locked dependencies; 8.3 and 8.4 with `--prefer-lowest`.
 - One Guzzle 8 cell, which skips PHPStan and Psalm.
-- Integration against OpenFGA v1.10.0 and v1.21.0 on each PHP version. `docker-compose.test.yml` starts only one server, without a preshared key.
+- Integration against each OpenFGA version in the `openfga` matrix of the `integration` job (now v1.10.0 and v1.23.1), on each PHP version. `docker-compose.test.yml` starts only one server, without a preshared key.
 
 Coverage and mutation run only on PHP 8.3 with locked dependencies. The required check is `gate`.
 
