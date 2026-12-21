@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-21
+
+### Changed
+
+- Updated the locked dependency versions used to develop and test the SDK. The library's code and its Composer requirements are unchanged.
+
 ## [1.0.3] - 2026-12-14
 
 ### Changed
@@ -43,7 +49,8 @@ Initial release of the PHP SDK for [OpenFGA](https://openfga.dev). Requires PHP 
 - Typed `Model\*` classes generated from the vendored OpenFGA OpenAPI spec. Unknown enum values from newer servers are kept as strings.
 - User guides under [docs/](https://github.com/curentis/openfga-php/tree/main/docs) and runnable [examples/](https://github.com/curentis/openfga-php/tree/main/examples).
 
-[Unreleased]: https://github.com/curentis/openfga-php/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/curentis/openfga-php/compare/v1.0.4...HEAD
+[1.0.4]: https://github.com/curentis/openfga-php/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/curentis/openfga-php/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/curentis/openfga-php/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/curentis/openfga-php/compare/v1.0.0...v1.0.1
